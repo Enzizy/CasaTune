@@ -57,7 +57,7 @@ Daily limits: about 100 email recipients a day from a personal Gmail account, ab
 
 ## If it's slow sometimes
 
-Google sometimes takes a minute or more to answer a request from a server, then answers the next one in a second or two. The server tries up to 5 times, each try with the same request id, and the script runs a repeated request only once, so nobody gets an invite twice. Scheduled invites and "Invite by email" are sent in the background, so nobody waits on Google. To see failures, run `docker compose logs casatune | grep -i "Apps Script"`.
+From a server, Google never answers about half of the requests, and answers the rest in a few seconds. The server gives each try 10 seconds and tries up to 12 times, each try with the same request id, and the script runs a repeated request only once, so nobody gets an invite twice. Scheduled invites and "Invite by email" are sent in the background, so nobody waits on Google. To see failures, run `docker compose logs casatune | grep -i "Apps Script"`.
 
 ## Changing the code later
 

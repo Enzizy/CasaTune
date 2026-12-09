@@ -275,10 +275,11 @@ impl Mailer {
     }
 }
 
-/// Tries per call. Google sometimes stalls a request from a server for a
-/// minute or more while the next one answers in a second or two.
-const APPS_SCRIPT_ATTEMPTS: u32 = 5;
-const APPS_SCRIPT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Tries per call. From a server, Google never answers about half of the
+/// requests (measured: they hang 5 minutes or fail after 2) and answers the
+/// rest in 1.5-4 s, sometimes several stalls in a row. So: short tries, many.
+const APPS_SCRIPT_ATTEMPTS: u32 = 12;
+const APPS_SCRIPT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl AppsScript {
     /// POST to the web app, retrying stalls. Every try carries the same
@@ -318,12 +319,15 @@ impl AppsScript {
             .await
             .map_err(|e| {
                 Attempt::Retry(
-                    anyhow::Error::new(e).context("couldn't reach the Apps Script web app"),
+                    anyhow::Error::new(e.without_url())
+                        .context("couldn't reach the Apps Script web app"),
                 )
             })?;
         let status = res.status();
         let text = res.text().await.map_err(|e| {
-            Attempt::Retry(anyhow::Error::new(e).context("reading the Apps Script answer"))
+            Attempt::Retry(
+                anyhow::Error::new(e.without_url()).context("reading the Apps Script answer"),
+            )
         })?;
         let Ok(v) = serde_json::from_str::<Value>(&text) else {
             let e = anyhow::anyhow!(
