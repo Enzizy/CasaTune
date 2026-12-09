@@ -82,13 +82,17 @@ async fn main() -> anyhow::Result<()> {
     let (socket_layer, realtime) = realtime::Realtime::new();
 
     let bind = cfg.bind;
+    let mailer = mailer::Mailer::from_env()?.map(Arc::new);
+    if let Some(m) = mailer.clone() {
+        tokio::spawn(async move { m.check().await });
+    }
     let state = AppState {
         db,
         livekit: cfg.livekit.clone().map(|c| Arc::new(livekit::LiveKit::new(c))),
         cfg: Arc::new(cfg),
         oidc_http,
         storage,
-        mailer: mailer::Mailer::from_env()?.map(Arc::new),
+        mailer: mailer.clone(),
         realtime: realtime.clone(),
         worker_wake: Arc::default(),
     };

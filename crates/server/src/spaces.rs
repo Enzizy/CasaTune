@@ -356,36 +356,33 @@ async fn schedule(
     if let Some(mailer) = st.mailer.clone()
         && !invitees.is_empty()
     {
-        let link = format!("{}/{}", st.cfg.public_url, space.join_code);
-        let (space_id, start) = (space.id.clone(), body.scheduled_for);
-        let end = start + chrono::Duration::minutes(minutes);
-        let about = description.clone().unwrap_or_default();
-        let when = start.format("%A %-d %B %Y, %H:%M UTC").to_string();
-        let subject = format!("{} invited you to \u{201c}{title}\u{201d}", user.name);
-        let text = format!(
-            "{host} invited you to record \u{201c}{title}\u{201d} on CasaTune.\n\n\
-             When: {when} (the attached calendar invite shows your local time)\n\
-             Join: {link}\n\n{about}{gap}\
-             No account needed: open the link at the time, allow your camera and microphone, \
-             and type your name.\n",
-            host = user.name,
-            gap = if about.is_empty() { "" } else { "\n\n" },
-        );
-        let (host_name, host_email) = (user.name.clone(), user.email.clone());
+        let invite = crate::mailer::Invite {
+            uid: space.id.clone(),
+            title: title.clone(),
+            about: description.clone().unwrap_or_default(),
+            link: format!("{}/{}", st.cfg.public_url, space.join_code),
+            start: body.scheduled_for,
+            end: body.scheduled_for + chrono::Duration::minutes(minutes),
+            host_name: user.name.clone(),
+            host_email: user.email.clone(),
+        };
+        let db = st.db.clone();
         tokio::spawn(async move {
-            let event = crate::mailer::CalendarEvent {
-                uid: &space_id,
-                title: &title,
-                description: &about,
-                link: &link,
-                start,
-                end,
-                organizer_name: &host_name,
-                organizer_email: &host_email,
-            };
-            for to in &invitees {
-                if let Err(e) = mailer.send(to, &subject, &text, Some(&event)).await {
-                    tracing::warn!(space = %space_id, error = ?e, "schedule invite failed");
+            match mailer.invite(&invite, &invitees).await {
+                Ok(Some(event_id)) => {
+                    let saved =
+                        sqlx::query("UPDATE spaces SET calendar_event_id = $2 WHERE id = $1")
+                            .bind(&invite.uid)
+                            .bind(&event_id)
+                            .execute(&db)
+                            .await;
+                    if let Err(e) = saved {
+                        tracing::warn!(space = %invite.uid, error = %e, "saving calendar event id failed");
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(space = %invite.uid, error = %format!("{e:#}"), "schedule invites failed")
                 }
             }
         });
@@ -436,9 +433,14 @@ async fn invite(
         user.name, space.title,
     );
     mailer
-        .send(&email, &subject, &text, None)
+        .send(&email, &subject, &text, Some(&user.email))
         .await
-        .map_err(|e| ApiError::Unavailable(format!("The mail server didn't accept it: {e:#}")))?;
+        .map_err(|e| {
+            tracing::warn!(space = %space.id, error = %format!("{e:#}"), "invite email failed");
+            ApiError::Unavailable(
+                "Couldn't send the email. Try again, or copy the link instead.".into(),
+            )
+        })?;
     sqlx::query(
         "UPDATE spaces SET invitees = array_append(invitees, $2), updated_at = now()
          WHERE id = $1 AND NOT ($2 = ANY(invitees))",
@@ -629,11 +631,45 @@ async fn delete_space(
             "Only the host can delete a space.".into(),
         ));
     }
+    let calendar_event_id: Option<String> =
+        sqlx::query_scalar("SELECT calendar_event_id FROM spaces WHERE id = $1")
+            .bind(&space_id)
+            .fetch_one(&st.db)
+            .await?;
     // TODO(recordings): also delete stored media once the storage service lands.
     sqlx::query("DELETE FROM spaces WHERE id = $1")
         .bind(&space_id)
         .execute(&st.db)
         .await?;
+    // A session still to come: tell the people invited that it's off.
+    if space.status == "SCHEDULED"
+        && !space.invitees.is_empty()
+        && let (Some(mailer), Some(start)) = (st.mailer.clone(), space.scheduled_for)
+    {
+        let (host_name, host_email): (String, String) =
+            sqlx::query_as("SELECT name, email FROM users WHERE id = $1")
+                .bind(&space.host_id)
+                .fetch_one(&st.db)
+                .await?;
+        let invite = crate::mailer::Invite {
+            uid: space.id.clone(),
+            title: space.title.clone(),
+            about: space.description.clone().unwrap_or_default(),
+            link: format!("{}/{}", st.cfg.public_url, space.join_code),
+            start,
+            end: start + chrono::Duration::hours(1),
+            host_name,
+            host_email,
+        };
+        tokio::spawn(async move {
+            if let Err(e) = mailer
+                .cancel(&invite, calendar_event_id.as_deref(), &space.invitees)
+                .await
+            {
+                tracing::warn!(space = %invite.uid, error = %format!("{e:#}"), "cancelling invites failed");
+            }
+        });
+    }
     Ok(ok((), "Space deleted"))
 }
 

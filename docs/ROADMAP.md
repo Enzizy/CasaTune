@@ -54,7 +54,7 @@ lights up as soon as its endpoints land.
 
 - [x] Server-side search in the command menu: your sessions by title, a take's title, or who was in them (`GET /search`)
 - [ ] Share links and threaded comments with timestamps
-- [x] Scheduling: sessions for later show on the Calendar with a copy-link button and start when someone joins. With `SMTP_URL` set, invitees get an email with a calendar invite (ICS), and "Invite by email" appears in the call; without it those fields stay hidden
+- [x] Scheduling: sessions for later show on the Calendar with a copy-link button and start when someone joins. With email set up, invitees get a calendar invite and "Invite by email" appears in the call; without it those fields stay hidden. Email goes through a Google Apps Script (`deploy/apps-script`: real Google Calendar events, cancelled when the session is deleted) or SMTP (an .ics attached)
 - [x] Profile and recording preferences: name, profile picture, recording quality (`/settings/*`)
 - [x] Co-hosts must be signed in with a company account (host actions need one), so a guest can't be made co-host
 - [ ] Remove remaining Openside-era UI that doesn't apply: plan/usage widgets and the onboarding survey (the plan and self-host settings pages are already gone)

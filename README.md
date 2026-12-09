@@ -86,7 +86,9 @@ Open TCP 80, 443 and 7881, and UDP 443 and 50000–50100, in the server's firewa
 
 ### Email invites (optional)
 
-Set `SMTP_URL` and `SMTP_FROM` in `deploy/.env` (see `.env.example`), then `docker compose up -d`. Invitees to a scheduled session then get an email with a calendar invite, and calls get an "Invite by email" field. Without SMTP everything else works and people share the link instead.
+The easiest way is a Google Apps Script in your Google account: no mail password on the server, and scheduled sessions become Google Calendar invites (cancelled if you delete the session). Follow [deploy/apps-script/README.md](deploy/apps-script/README.md). A mail server (`SMTP_URL`, `SMTP_FROM` in `deploy/.env`) works too.
+
+With email set up, the Schedule form gets an invitee field and calls get "Invite by email". Without it, everything else works and people share the link instead.
 
 ### Backups
 
