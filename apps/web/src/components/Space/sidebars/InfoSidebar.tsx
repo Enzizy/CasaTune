@@ -94,7 +94,7 @@ const InfoSidebar: React.FC<SidebarContentProps> = ({ onClose }) => {
     try {
       await sendInvite.mutateAsync(trimmed);
       setInviteEmail("");
-      toast.success(`Invite sent to ${trimmed}`);
+      toast.success(`Invite on its way to ${trimmed}`);
     } catch {
       toast.error("Couldn't send the invite. Please try again.");
     }

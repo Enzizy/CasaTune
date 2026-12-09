@@ -55,6 +55,10 @@ Daily limits: about 100 email recipients a day from a personal Gmail account, ab
 
 9. **Check it.** Run `docker compose logs casatune | grep -i email`. You should see "email via Apps Script is working" and how many emails are left today. In the app, the Schedule form now has an invitee field, and calls show "Invite by email".
 
+## If it's slow sometimes
+
+Google sometimes takes a minute or more to answer a request from a server, then answers the next one in a second or two. The server tries up to 5 times, each try with the same request id, and the script runs a repeated request only once, so nobody gets an invite twice. Scheduled invites and "Invite by email" are sent in the background, so nobody waits on Google. To see failures, run `docker compose logs casatune | grep -i "Apps Script"`.
+
 ## Changing the code later
 
 After editing `Code.gs`, click **Deploy**, then **Manage deployments**. Edit the existing deployment (pencil icon), choose **Version: New version**, and click **Deploy**. This keeps the same URL; a *new* deployment would get a different URL.

@@ -2,7 +2,10 @@
  * CasaTune mail: email and Google Calendar invites sent from this Google
  * account, so the CasaTune server needs no mail password.
  *
- * The server POSTs JSON here with a shared secret. Actions:
+ * The server POSTs JSON here with a shared secret. Google sometimes stalls a
+ * request from a server, so the server retries with the same requestId; a
+ * request already done returns its first answer instead of running again.
+ * Actions:
  *   ping        -> { ok, quota }                       (setup check)
  *   email       { to, subject, text, replyTo? }        -> { ok }
  *   createEvent { title, description, link, start, end, guests[] } -> { ok, eventId }
@@ -13,6 +16,7 @@
 
 var SECRET_PROPERTY = 'CASATUNE_SECRET';
 var MAX_GUESTS = 60;
+var REPEAT_WINDOW_SECONDS = 600;
 
 function doPost(e) {
   try {
@@ -24,20 +28,46 @@ function doPost(e) {
     if (!safeEqual_(String(req.secret || ''), secret)) {
       return reply_({ ok: false, error: 'unauthorized' });
     }
-    switch (req.action) {
-      case 'ping':
-        return reply_({ ok: true, quota: MailApp.getRemainingDailyQuota(), cancelNotices: hasCalendarService_() });
-      case 'email':
-        return reply_(sendEmail_(req));
-      case 'createEvent':
-        return reply_(createEvent_(req));
-      case 'cancelEvent':
-        return reply_(cancelEvent_(req));
-      default:
-        return reply_({ ok: false, error: 'unknown action' });
+    if (req.action === 'ping') {
+      return reply_({ ok: true, quota: MailApp.getRemainingDailyQuota(), cancelNotices: hasCalendarService_() });
     }
+    return reply_(once_(req, function () { return run_(req); }));
   } catch (err) {
     return reply_({ ok: false, error: String((err && err.message) || err) });
+  }
+}
+
+function run_(req) {
+  switch (req.action) {
+    case 'email':
+      return sendEmail_(req);
+    case 'createEvent':
+      return createEvent_(req);
+    case 'cancelEvent':
+      return cancelEvent_(req);
+    default:
+      return { ok: false, error: 'unknown action' };
+  }
+}
+
+// Runs `work` once per requestId: a retry of a request that already ran (or
+// is still running) gets the first answer, so nobody is invited twice.
+function once_(req, work) {
+  var id = typeof req.requestId === 'string' ? req.requestId.slice(0, 200) : '';
+  if (!id) return work();
+  var cache = CacheService.getScriptCache();
+  var key = 'req:' + id;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) return { ok: false, error: 'busy, try again' };
+  try {
+    var done = cache.get(key);
+    if (done) return JSON.parse(done);
+    var result = work();
+    // Only remember successes: a failure should be tried again for real.
+    if (result && result.ok) cache.put(key, JSON.stringify(result), REPEAT_WINDOW_SECONDS);
+    return result;
+  } finally {
+    lock.releaseLock();
   }
 }
 

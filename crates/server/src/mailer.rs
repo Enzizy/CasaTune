@@ -118,7 +118,7 @@ impl Mailer {
                 tracing::warn!("both APPS_SCRIPT_URL and SMTP_URL are set; using Apps Script");
             }
             let http = reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
+                .timeout(APPS_SCRIPT_ATTEMPT_TIMEOUT)
                 .build()
                 .context("building HTTP client")?;
             return Ok(Some(Self::AppsScript(AppsScript { http, url, secret })));
@@ -275,34 +275,83 @@ impl Mailer {
     }
 }
 
+/// Tries per call. Google sometimes stalls a request from a server for a
+/// minute or more while the next one answers in a second or two.
+const APPS_SCRIPT_ATTEMPTS: u32 = 5;
+const APPS_SCRIPT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(15);
+
 impl AppsScript {
-    /// POST to the web app. Google answers with a redirect to the result,
-    /// which reqwest follows (as a GET, as Google expects).
+    /// POST to the web app, retrying stalls. Every try carries the same
+    /// requestId, so the script runs the request once even if a stalled try
+    /// did get through. Google answers with a redirect to the result, which
+    /// reqwest follows (as a GET, as Google expects).
     async fn call(&self, mut body: Value) -> Result<Value> {
         body["secret"] = json!(self.secret);
+        body["requestId"] = json!(crate::crypto::random_token());
+        let mut last = None;
+        for attempt in 1..=APPS_SCRIPT_ATTEMPTS {
+            if attempt > 1 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            match self.try_once(&body).await {
+                Ok(v) => return Ok(v),
+                Err(Attempt::Retry(e)) => {
+                    tracing::info!(attempt, error = %format!("{e:#}"), "Apps Script didn't answer, retrying");
+                    last = Some(e);
+                }
+                Err(Attempt::Fail(e)) => return Err(e),
+            }
+        }
+        Err(last
+            .unwrap_or_else(|| anyhow::anyhow!("no attempt made"))
+            .context(format!(
+                "Apps Script didn't answer after {APPS_SCRIPT_ATTEMPTS} tries"
+            )))
+    }
+
+    async fn try_once(&self, body: &Value) -> std::result::Result<Value, Attempt> {
         let res = self
             .http
             .post(&self.url)
-            .json(&body)
+            .json(body)
             .send()
             .await
-            .context("couldn't reach the Apps Script web app")?;
+            .map_err(|e| {
+                Attempt::Retry(
+                    anyhow::Error::new(e).context("couldn't reach the Apps Script web app"),
+                )
+            })?;
         let status = res.status();
-        let text = res.text().await.context("reading the Apps Script answer")?;
-        let v: Value = serde_json::from_str(&text).with_context(|| {
-            format!(
-                "the Apps Script web app answered {status} with something other than its JSON. \
-                 Is it deployed with \"Who has access: Anyone\", and is APPS_SCRIPT_URL the /exec address?"
-            )
+        let text = res.text().await.map_err(|e| {
+            Attempt::Retry(anyhow::Error::new(e).context("reading the Apps Script answer"))
         })?;
-        if v["ok"] != json!(true) {
-            bail!(
-                "Apps Script: {}",
-                v["error"].as_str().unwrap_or("unknown error")
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            let e = anyhow::anyhow!(
+                "the Apps Script web app answered {status} with something other than its JSON.                  Is it deployed with \"Who has access: Anyone\", and is APPS_SCRIPT_URL the /exec address?"
             );
+            return Err(if status.is_server_error() {
+                Attempt::Retry(e)
+            } else {
+                Attempt::Fail(e)
+            });
+        };
+        if v["ok"] == json!(true) {
+            return Ok(v);
         }
-        Ok(v)
+        let error = v["error"].as_str().unwrap_or("unknown error");
+        let e = anyhow::anyhow!("Apps Script: {error}");
+        // The script is still busy with a stalled try of this same request.
+        Err(if error.starts_with("busy") {
+            Attempt::Retry(e)
+        } else {
+            Attempt::Fail(e)
+        })
     }
+}
+
+enum Attempt {
+    Retry(anyhow::Error),
+    Fail(anyhow::Error),
 }
 
 impl Smtp {
@@ -551,5 +600,46 @@ mod tests {
         let wrong = Mailer::AppsScript(script(&"x".repeat(24)));
         let err = wrong.send("a@b.test", "s", "t", None).await.unwrap_err();
         assert!(format!("{err:#}").contains("unauthorized"));
+    }
+
+    /// Google sometimes stalls a request: the next try goes out with the
+    /// same requestId, so the script can tell it's a repeat.
+    #[tokio::test]
+    async fn apps_script_retries_a_stalled_request() {
+        use axum::{Json, Router, routing::post};
+        use std::sync::{Arc, Mutex};
+
+        let ids: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = ids.clone();
+        let app = Router::new().route(
+            "/exec",
+            post(move |Json(body): Json<Value>| async move {
+                let first = {
+                    let mut ids = seen.lock().unwrap();
+                    ids.push(body["requestId"].as_str().unwrap().to_string());
+                    ids.len() == 1
+                };
+                if first {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+                Json(json!({ "ok": true }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let mailer = Mailer::AppsScript(AppsScript {
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_millis(500))
+                .build()
+                .unwrap(),
+            url: format!("http://{addr}/exec"),
+            secret: "s".repeat(24),
+        });
+        mailer.send("a@b.test", "s", "t", None).await.unwrap();
+        let ids = ids.lock().unwrap();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[0], ids[1]);
     }
 }

@@ -194,7 +194,7 @@ const InvitePanel = ({ roomCode, spaceId, onDismiss }: InvitePanelProps) => {
     try {
       await sendInvite.mutateAsync(trimmed);
       setEmail("");
-      toast.success(`Invite sent to ${trimmed}`);
+      toast.success(`Invite on its way to ${trimmed}`);
     } catch {
       toast.error("Couldn't send the invite. Please try again.");
     }

@@ -432,15 +432,14 @@ async fn invite(
          No account needed: open the link, allow your camera and microphone, and type your name.\n",
         user.name, space.title,
     );
-    mailer
-        .send(&email, &subject, &text, Some(&user.email))
-        .await
-        .map_err(|e| {
-            tracing::warn!(space = %space.id, error = %format!("{e:#}"), "invite email failed");
-            ApiError::Unavailable(
-                "Couldn't send the email. Try again, or copy the link instead.".into(),
-            )
-        })?;
+    // In the background: with retries, Google can take longer than the app waits.
+    let (space_id, reply_to) = (space.id.clone(), user.email.clone());
+    let to = email.clone();
+    tokio::spawn(async move {
+        if let Err(e) = mailer.send(&to, &subject, &text, Some(&reply_to)).await {
+            tracing::warn!(space = %space_id, error = %format!("{e:#}"), "invite email failed");
+        }
+    });
     sqlx::query(
         "UPDATE spaces SET invitees = array_append(invitees, $2), updated_at = now()
          WHERE id = $1 AND NOT ($2 = ANY(invitees))",
@@ -449,7 +448,7 @@ async fn invite(
     .bind(&email)
     .execute(&st.db)
     .await?;
-    Ok(ok(json!({ "sent": true }), "Invite sent"))
+    Ok(ok(json!({ "sent": true }), "Invite on its way"))
 }
 
 #[derive(Deserialize)]
