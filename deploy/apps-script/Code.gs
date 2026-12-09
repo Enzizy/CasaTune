@@ -104,8 +104,14 @@ function createEvent_(req) {
     guests: guests.join(','),
     sendInvites: true,
   });
-  event.setGuestsCanSeeOtherGuests(false);
-  event.setGuestsCanInviteOthers(false);
+  // The invites are already sent: a failure here must not report an error,
+  // or the server would retry and invite everyone again.
+  try {
+    event.setGuestsCanSeeGuests(false);
+    event.setGuestsCanInviteOthers(false);
+  } catch (err) {
+    console.warn('Could not hide the guest list: ' + err);
+  }
   return { ok: true, eventId: event.getId() };
 }
 
