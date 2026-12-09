@@ -8,7 +8,7 @@
  * Actions:
  *   ping        -> { ok, quota }                       (setup check)
  *   email       { to, subject, text, replyTo? }        -> { ok }
- *   createEvent { title, description, link, start, end, guests[] } -> { ok, eventId }
+ *   createEvent { title, description, link, start, end, guests[] } -> { ok, eventId, meet? }
  *   cancelEvent { eventId }                            -> { ok }
  *
  * Setup steps: deploy/apps-script/README.md
@@ -98,6 +98,9 @@ function createEvent_(req) {
   }
   var guests = (req.guests || []).map(function (g) { return String(g).trim(); }).filter(isEmail_);
   if (guests.length > MAX_GUESTS) return { ok: false, error: 'too many guests' };
+  if (hasCalendarService_()) return createEventNoMeet_(req, start, end, guests);
+  // Without the Calendar service, Google adds a Meet link if this account's
+  // Calendar setting "Automatically add Google Meet" is on.
   var event = CalendarApp.getDefaultCalendar().createEvent(clip_(req.title, 200), start, end, {
     description: clip_(req.description, 8000),
     location: clip_(req.link, 500),
@@ -113,6 +116,37 @@ function createEvent_(req) {
     console.warn('Could not hide the guest list: ' + err);
   }
   return { ok: true, eventId: event.getId() };
+}
+
+// Sessions happen in CasaTune, not Google Meet. Google may add a Meet link to
+// every new event (a Calendar setting), so make the event without guests,
+// take any Meet link off, and only then invite the guests.
+function createEventNoMeet_(req, start, end, guests) {
+  var ev = Calendar.Events.insert({
+    summary: clip_(req.title, 200),
+    description: clip_(req.description, 8000),
+    location: clip_(req.link, 500),
+    start: { dateTime: start.toISOString() },
+    end: { dateTime: end.toISOString() },
+    guestsCanSeeOtherGuests: false,
+    guestsCanInviteOthers: false,
+  }, 'primary', { sendUpdates: 'none', conferenceDataVersion: 1 });
+  try {
+    if (ev.conferenceData) {
+      ev = Calendar.Events.patch({ conferenceData: null }, 'primary', ev.id, { sendUpdates: 'none', conferenceDataVersion: 1 });
+    }
+    if (guests.length) {
+      ev = Calendar.Events.patch({
+        attendees: guests.map(function (g) { return { email: g }; }),
+      }, 'primary', ev.id, { sendUpdates: 'all', conferenceDataVersion: 1 });
+    }
+  } catch (err) {
+    // Nobody was invited yet: remove the half-made event so a retry starts clean.
+    try { Calendar.Events.remove('primary', ev.id, { sendUpdates: 'none' }); } catch (ignored) {}
+    throw err;
+  }
+  // iCalUID ("…@google.com") is the id CalendarApp.getEventById takes.
+  return { ok: true, eventId: ev.iCalUID, meet: !!ev.conferenceData };
 }
 
 function cancelEvent_(req) {
@@ -173,5 +207,5 @@ function setup() {
   Logger.log('Secret set: %s', !!secret && secret.length >= 24);
   Logger.log('Emails left today: %s', MailApp.getRemainingDailyQuota());
   Logger.log('Calendar: %s', CalendarApp.getDefaultCalendar().getName());
-  Logger.log('Cancellation notices via Calendar service: %s', hasCalendarService_());
+  Logger.log('Calendar service (no Meet links, cancellation notices): %s', hasCalendarService_());
 }

@@ -28,7 +28,7 @@ Daily limits: about 100 email recipients a day from a personal Gmail account, ab
 
 4. **Store the secret key.** Open **Project Settings** (the gear icon). Under **Script properties**, click **Add script property**, enter `CASATUNE_SECRET` as the property and your key from step 1 as the value, then **Save**.
 
-5. **Turn on cancellation notices.** In the editor, click **+** next to **Services**, pick **Google Calendar API**, and click **Add**. This step is optional: without it, the script deletes the event and emails each guest itself.
+5. **Add the Google Calendar service.** In the editor, click **+** next to **Services**, pick **Google Calendar API**, and click **Add**. With it, invites never carry a Google Meet link (sessions happen in CasaTune) and deleting a session sends Google's own cancellation notices. Without it, invites get a Meet link whenever this account's Google Calendar setting "Automatically add Google Meet video conferences to events I create" is on, and the script emails cancellations itself.
 
 6. **Grant permissions.** Pick the `setup` function in the toolbar and click **Run**. Google asks you to allow sending email and managing your calendar; allow both. If you see "Google hasn't verified this app", that's your own script: click **Advanced**, then **Go to CasaTune mail**. The log should show `Secret set: true`.
 
