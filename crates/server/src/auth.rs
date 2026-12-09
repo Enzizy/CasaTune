@@ -16,7 +16,6 @@ pub const SESSION_COOKIE: &str = "casatune_session";
 pub struct CurrentUser {
     pub id: String,
     pub name: String,
-    #[allow(dead_code)] // used by upcoming invite/notification code
     pub email: String,
     pub is_admin: bool,
 }

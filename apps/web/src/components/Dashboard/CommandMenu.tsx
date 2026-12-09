@@ -10,6 +10,7 @@ import { createIntentKey } from "@/pages/RoomPage";
 import { useProjectSearch } from "@/hooks/useProjectSearch";
 import ScheduleModal from "./ScheduleModal";
 import { useScreenRecordingContext } from "@/components/ScreenRecorder/ScreenRecordingProvider";
+import { FEATURES } from "@/lib/features";
 
 const isMac =
   typeof navigator !== "undefined" &&
@@ -90,9 +91,10 @@ const CommandMenu = () => {
         label: "Screen recorder",
         icon: <FiMonitor size={15} />,
         onSelect: () => run(openRecorder),
+        hidden: !FEATURES.screenRecorder,
       },
-    ] satisfies MenuEntry[]
-  ).filter((entry) => entryMatches(entry, query));
+    ] satisfies (MenuEntry & { hidden?: boolean })[]
+  ).filter((entry) => !entry.hidden && entryMatches(entry, query));
 
   const pages = (
     [

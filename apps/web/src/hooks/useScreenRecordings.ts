@@ -3,6 +3,7 @@ import { useSession as useSessionAuth } from "@/lib/session";
 import api from "@/lib/axiosInstance";
 import { toast } from "@/lib/toast";
 import { useGetMe, type MeUser } from "@/hooks/useUserQuery";
+import { FEATURES } from "@/lib/features";
 
 /** "preview" is a quick, un-encoded copy shown while the final video renders. */
 export type ScreenOutputKind =
@@ -65,7 +66,8 @@ export const useScreenRecordings = () => {
       const { data } = await api.get("/recording/screen/recordings");
       return data.data.recordings as ScreenRecording[];
     },
-    enabled: isLoaded && !!isSignedIn,
+    // Off until the screen recorder's server side exists (lib/features.ts).
+    enabled: FEATURES.screenRecorder && isLoaded && !!isSignedIn,
     staleTime: 15000,
     retry: false,
     // Poll while anything is still being stitched/processed.

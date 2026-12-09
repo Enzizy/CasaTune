@@ -19,6 +19,7 @@ base64 = "0.23.1"
 chrono = { version = "0.4.45", features = ["serde"] }
 dotenvy = "0.15.7"
 hex = "0.4.3"
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots", "hostname"] }
 livekit-api = { version = "0.12.1", features = ["rustls-tls-webpki-roots"] }
 livekit-protocol = "0.11.0"
 openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "rustls-tls"] }

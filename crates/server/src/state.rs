@@ -14,6 +14,8 @@ pub struct AppState {
     pub livekit: Option<Arc<LiveKit>>,
     /// Object storage for recordings; `None` disables recording uploads.
     pub storage: Option<Arc<Storage>>,
+    /// SMTP for email invites; `None` hides them in the app.
+    pub mailer: Option<Arc<crate::mailer::Mailer>>,
     pub realtime: Realtime,
     /// Nudges the background worker when a job is queued.
     pub worker_wake: Arc<tokio::sync::Notify>,

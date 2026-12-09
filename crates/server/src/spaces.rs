@@ -26,20 +26,31 @@ use crate::{
 pub fn space_routes() -> Router<AppState> {
     Router::new()
         .route("/create", post(create))
+        .route("/schedule", post(schedule))
         .route("/user", get(list_mine))
         .route("/code/{join_code}", get(by_code))
         .route("/{space_id}", get(by_id).patch(update).delete(delete_space))
         .route("/{space_id}/end", post(end))
+        .route("/{space_id}/invite", post(invite))
 }
 
 pub fn participant_routes() -> Router<AppState> {
     Router::new()
         .route("/{space_id}/join", post(join))
         .route("/{space_id}/name", patch(rename_self))
-        .route("/{space_id}/participant/{participant_id}/role", patch(set_role))
+        .route(
+            "/{space_id}/participant/{participant_id}/role",
+            patch(set_role),
+        )
         .route("/{space_id}/participant/{participant_id}/kick", post(kick))
-        .route("/{space_id}/participant/{participant_id}/stop-track", post(stop_track))
-        .route("/{space_id}/participant/{participant_id}/backstage", patch(set_backstage))
+        .route(
+            "/{space_id}/participant/{participant_id}/stop-track",
+            post(stop_track),
+        )
+        .route(
+            "/{space_id}/participant/{participant_id}/backstage",
+            patch(set_backstage),
+        )
 }
 
 #[derive(Serialize, sqlx::FromRow, Clone)]
@@ -115,7 +126,9 @@ pub async fn ensure_can_manage(st: &AppState, space: &Space, user: &CurrentUser)
     if co_host {
         Ok(())
     } else {
-        Err(ApiError::Forbidden("Only the host or a co-host can do that.".into()))
+        Err(ApiError::Forbidden(
+            "Only the host or a co-host can do that.".into(),
+        ))
     }
 }
 
@@ -154,13 +167,17 @@ async fn create(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let session_id = body.participant_session_id.trim().to_string();
     if session_id.is_empty() {
-        return Err(ApiError::BadRequest("Participant session ID is required!".into()));
+        return Err(ApiError::BadRequest(
+            "Participant session ID is required!".into(),
+        ));
     }
     let requested = body.join_code.map(|c| c.trim().to_string());
     if let Some(code) = &requested
         && !valid_join_code(code)
     {
-        return Err(ApiError::BadRequest("Join code must be 3-64 letters, digits, - or _.".into()));
+        return Err(ApiError::BadRequest(
+            "Join code must be 3-64 letters, digits, - or _.".into(),
+        ));
     }
 
     // The client may retry a create with its own room id: if this host already
@@ -176,7 +193,9 @@ async fn create(
         if existing.host_id == user.id && existing.status == "LIVE" {
             return Ok((StatusCode::CREATED, ok(existing, "Space resumed")));
         }
-        return Err(ApiError::Conflict("A space with this join code already exists!".into()));
+        return Err(ApiError::Conflict(
+            "A space with this join code already exists!".into(),
+        ));
     }
 
     let title = body
@@ -210,7 +229,9 @@ async fn create(
         .await?;
         let Some(space) = inserted else {
             if requested.is_some() {
-                return Err(ApiError::Conflict("A space with this join code already exists!".into()));
+                return Err(ApiError::Conflict(
+                    "A space with this join code already exists!".into(),
+                ));
             }
             continue;
         };
@@ -229,9 +250,266 @@ async fn create(
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        return Ok((StatusCode::CREATED, ok(space, "Space created and started successfully!")));
+        return Ok((
+            StatusCode::CREATED,
+            ok(space, "Space created and started successfully!"),
+        ));
     }
-    Err(ApiError::Conflict("Couldn't allocate a join code, please retry.".into()))
+    Err(ApiError::Conflict(
+        "Couldn't allocate a join code, please retry.".into(),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleBody {
+    title: Option<String>,
+    description: Option<String>,
+    scheduled_for: DateTime<Utc>,
+    duration_minutes: Option<i64>,
+    #[serde(default)]
+    invitees: Vec<String>,
+}
+
+const MAX_INVITEES: usize = 50;
+
+fn looks_like_email(s: &str) -> bool {
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || c == ',' || c == ';' || c == '<' || c == '>')
+}
+
+/// A session for later: it shows on the calendar, invitees get an email with a
+/// calendar invite (when SMTP is set up), and it starts when someone joins.
+async fn schedule(
+    State(st): State<AppState>,
+    Auth(user): Auth,
+    Json(body): Json<ScheduleBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if body.scheduled_for < Utc::now() - chrono::Duration::minutes(5) {
+        return Err(ApiError::BadRequest("Pick a time in the future.".into()));
+    }
+    let minutes = body.duration_minutes.unwrap_or(60).clamp(5, 12 * 60);
+    let title = body
+        .title
+        .map(|t| t.trim().chars().take(200).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| format!("{}'s Studio", user.name));
+    let description = body
+        .description
+        .map(|d| d.trim().chars().take(2000).collect::<String>())
+        .filter(|d| !d.is_empty());
+    let mut invitees: Vec<String> = Vec::new();
+    for email in body.invitees {
+        let email = email.trim().to_lowercase();
+        if !looks_like_email(&email) {
+            return Err(ApiError::BadRequest(format!(
+                "\"{email}\" isn't an email address."
+            )));
+        }
+        if !invitees.contains(&email) {
+            invitees.push(email);
+        }
+    }
+    if invitees.len() > MAX_INVITEES {
+        return Err(ApiError::BadRequest(format!(
+            "Invite up to {MAX_INVITEES} people at a time."
+        )));
+    }
+
+    let mut space = None;
+    for _ in 0..5 {
+        let id = new_id();
+        space = sqlx::query_as::<_, Space>(sqlf!(
+            "INSERT INTO spaces (id, host_id, title, description, join_code, livekit_room_name,
+                                 status, scheduled_for, invitees)
+             VALUES ($1, $2, $3, $4, $5, $6, 'SCHEDULED', $7, $8)
+             ON CONFLICT (join_code) DO NOTHING
+             RETURNING {SPACE_COLS}"
+        ))
+        .bind(&id)
+        .bind(&user.id)
+        .bind(&title)
+        .bind(&description)
+        .bind(generate_join_code())
+        .bind(LiveKit::room_name(&id))
+        .bind(body.scheduled_for)
+        .bind(&invitees)
+        .fetch_optional(&st.db)
+        .await?;
+        if space.is_some() {
+            break;
+        }
+    }
+    let space = space
+        .ok_or_else(|| ApiError::Conflict("Couldn't allocate a join code, please retry.".into()))?;
+
+    // Send in the background: the host shouldn't wait on the mail server.
+    let emailed = st.mailer.is_some() && !invitees.is_empty();
+    if let Some(mailer) = st.mailer.clone()
+        && !invitees.is_empty()
+    {
+        let link = format!("{}/{}", st.cfg.public_url, space.join_code);
+        let (space_id, start) = (space.id.clone(), body.scheduled_for);
+        let end = start + chrono::Duration::minutes(minutes);
+        let about = description.clone().unwrap_or_default();
+        let when = start.format("%A %-d %B %Y, %H:%M UTC").to_string();
+        let subject = format!("{} invited you to \u{201c}{title}\u{201d}", user.name);
+        let text = format!(
+            "{host} invited you to record \u{201c}{title}\u{201d} on CasaTune.\n\n\
+             When: {when} (the attached calendar invite shows your local time)\n\
+             Join: {link}\n\n{about}{gap}\
+             No account needed: open the link at the time, allow your camera and microphone, \
+             and type your name.\n",
+            host = user.name,
+            gap = if about.is_empty() { "" } else { "\n\n" },
+        );
+        let (host_name, host_email) = (user.name.clone(), user.email.clone());
+        tokio::spawn(async move {
+            let event = crate::mailer::CalendarEvent {
+                uid: &space_id,
+                title: &title,
+                description: &about,
+                link: &link,
+                start,
+                end,
+                organizer_name: &host_name,
+                organizer_email: &host_email,
+            };
+            for to in &invitees {
+                if let Err(e) = mailer.send(to, &subject, &text, Some(&event)).await {
+                    tracing::warn!(space = %space_id, error = ?e, "schedule invite failed");
+                }
+            }
+        });
+    }
+    let message = if emailed {
+        "Session scheduled and invites sent"
+    } else {
+        "Session scheduled"
+    };
+    // The space itself, plus whether invites went out by email.
+    let mut v = serde_json::to_value(&space).map_err(anyhow::Error::from)?;
+    v["emailed"] = json!(emailed);
+    Ok((StatusCode::CREATED, ok(v, message)))
+}
+
+#[derive(Deserialize)]
+struct InviteBody {
+    email: String,
+}
+
+/// Email someone the link to a session (from the call's invite panel).
+async fn invite(
+    State(st): State<AppState>,
+    Auth(user): Auth,
+    Path(space_id): Path<String>,
+    Json(body): Json<InviteBody>,
+) -> ApiResult<Json<Value>> {
+    let mailer = st.mailer.clone().ok_or_else(|| {
+        ApiError::Unavailable("Email isn't set up on this server. Copy the link instead.".into())
+    })?;
+    let email = body.email.trim().to_lowercase();
+    if !looks_like_email(&email) {
+        return Err(ApiError::BadRequest("That isn't an email address.".into()));
+    }
+    let space = load_space(&st, &space_id).await?;
+    ensure_can_manage(&st, &space, &user).await?;
+    if space.status == "ENDED" {
+        return Err(ApiError::BadRequest("This session has ended.".into()));
+    }
+    let link = format!("{}/{}", st.cfg.public_url, space.join_code);
+    let subject = format!(
+        "{} invited you to join \u{201c}{}\u{201d}",
+        user.name, space.title
+    );
+    let text = format!(
+        "{} invited you to join \u{201c}{}\u{201d} on CasaTune.\n\nJoin: {link}\n\n\
+         No account needed: open the link, allow your camera and microphone, and type your name.\n",
+        user.name, space.title,
+    );
+    mailer
+        .send(&email, &subject, &text, None)
+        .await
+        .map_err(|e| ApiError::Unavailable(format!("The mail server didn't accept it: {e:#}")))?;
+    sqlx::query(
+        "UPDATE spaces SET invitees = array_append(invitees, $2), updated_at = now()
+         WHERE id = $1 AND NOT ($2 = ANY(invitees))",
+    )
+    .bind(&space.id)
+    .bind(&email)
+    .execute(&st.db)
+    .await?;
+    Ok(ok(json!({ "sent": true }), "Invite sent"))
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct SearchHit {
+    id: String,
+    kind: String,
+    title: String,
+    at: DateTime<Utc>,
+    #[sqlx(rename = "match_text")]
+    #[serde(rename = "match")]
+    match_text: Option<String>,
+}
+
+/// Command-menu search over your sessions: by title, a take's title, or
+/// someone who was in it. An empty query gives the most recent few.
+pub async fn search(
+    State(st): State<AppState>,
+    Auth(user): Auth,
+    axum::extract::Query(query): axum::extract::Query<SearchQuery>,
+) -> ApiResult<Json<Value>> {
+    let q: String = query.q.trim().chars().take(100).collect();
+    let pattern = format!(
+        "%{}%",
+        q.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let hits = sqlx::query_as::<_, SearchHit>(
+        "WITH mine AS (
+           SELECT s.* FROM spaces s
+           WHERE s.host_id = $1
+              OR EXISTS (SELECT 1 FROM space_participants p WHERE p.space_id = s.id AND p.user_id = $1)
+         )
+         SELECT m.id, 'space' AS kind, m.title, COALESCE(m.start_time, m.scheduled_for, m.created_at) AS at,
+                CASE
+                  WHEN $2 = '' OR m.title ILIKE $3 THEN NULL
+                  ELSE COALESCE(
+                    (SELECT r.title FROM recording_sessions r
+                      WHERE r.space_id = m.id AND r.title ILIKE $3 LIMIT 1),
+                    (SELECT p.display_name FROM space_participants p
+                      WHERE p.space_id = m.id AND p.display_name ILIKE $3 LIMIT 1))
+                END AS match_text
+         FROM mine m
+         WHERE $2 = ''
+            OR m.title ILIKE $3
+            OR EXISTS (SELECT 1 FROM recording_sessions r WHERE r.space_id = m.id AND r.title ILIKE $3)
+            OR EXISTS (SELECT 1 FROM space_participants p WHERE p.space_id = m.id AND p.display_name ILIKE $3)
+         ORDER BY at DESC
+         LIMIT CASE WHEN $2 = '' THEN 8 ELSE 30 END",
+    )
+    .bind(&user.id)
+    .bind(&q)
+    .bind(&pattern)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(ok(json!({ "results": hits }), "OK"))
 }
 
 async fn list_mine(State(st): State<AppState>, Auth(user): Auth) -> ApiResult<Json<Value>> {
@@ -267,10 +545,13 @@ async fn by_code(
         name: String,
         avatar: Option<String>,
     }
-    let host = sqlx::query_as::<_, Host>("SELECT id, name, avatar FROM users WHERE id = $1")
+    let mut host = sqlx::query_as::<_, Host>("SELECT id, name, avatar FROM users WHERE id = $1")
         .bind(&space.host_id)
         .fetch_optional(&st.db)
         .await?;
+    if let Some(h) = host.as_mut() {
+        h.avatar = crate::users::avatar_for(&st, &h.id).await?;
+    }
     // Public lookup: the space plus who hosts it (the client compares
     // `host.id` with the signed-in user to know if it's the host).
     let mut v = serde_json::to_value(&space).map_err(anyhow::Error::from)?;
@@ -295,7 +576,9 @@ async fn by_id(
     .await?;
     let member = space.host_id == user.id
         || user.is_admin
-        || participants.iter().any(|p| p.user_id.as_deref() == Some(&user.id));
+        || participants
+            .iter()
+            .any(|p| p.user_id.as_deref() == Some(&user.id));
     if !member {
         return Err(ApiError::NotFound("Space not found!".into()));
     }
@@ -324,7 +607,11 @@ async fn update(
          WHERE id = $1 RETURNING {SPACE_COLS}"
     ))
     .bind(&space_id)
-    .bind(body.title.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()))
+    .bind(
+        body.title
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty()),
+    )
     .bind(body.description.map(|d| d.trim().to_string()))
     .fetch_one(&st.db)
     .await?;
@@ -338,7 +625,9 @@ async fn delete_space(
 ) -> ApiResult<Json<Value>> {
     let space = load_space(&st, &space_id).await?;
     if space.host_id != user.id && !user.is_admin {
-        return Err(ApiError::Forbidden("Only the host can delete a space.".into()));
+        return Err(ApiError::Forbidden(
+            "Only the host can delete a space.".into(),
+        ));
     }
     // TODO(recordings): also delete stored media once the storage service lands.
     sqlx::query("DELETE FROM spaces WHERE id = $1")
@@ -391,14 +680,20 @@ async fn join(
     let lk = st.livekit()?;
     let session_id = body.participant_session_id.trim().to_string();
     if session_id.is_empty() {
-        return Err(ApiError::BadRequest("Participant session ID is required!".into()));
+        return Err(ApiError::BadRequest(
+            "Participant session ID is required!".into(),
+        ));
     }
     let requested_name = body
         .display_name
         .map(|n| n.trim().chars().take(80).collect::<String>())
         .filter(|n| !n.is_empty());
     let (user_id, display_name, is_guest) = match &user {
-        Some(u) => (Some(u.id.clone()), requested_name.unwrap_or_else(|| u.name.clone()), false),
+        Some(u) => (
+            Some(u.id.clone()),
+            requested_name.unwrap_or_else(|| u.name.clone()),
+            false,
+        ),
         None => (
             None,
             requested_name.ok_or_else(|| {
@@ -408,7 +703,24 @@ async fn join(
         ),
     };
 
-    let space = load_space(&st, &space_id).await?;
+    let mut space = load_space(&st, &space_id).await?;
+    // A scheduled session starts when the first person comes in.
+    if space.status == "SCHEDULED" {
+        if let Some(started) = sqlx::query_as::<_, Space>(sqlf!(
+            "UPDATE spaces SET status = 'LIVE', start_time = now(),
+                    livekit_room_name = COALESCE(livekit_room_name, $2), updated_at = now()
+             WHERE id = $1 AND status = 'SCHEDULED' RETURNING {SPACE_COLS}"
+        ))
+        .bind(&space.id)
+        .bind(LiveKit::room_name(&space.id))
+        .fetch_optional(&st.db)
+        .await?
+        {
+            space = started;
+        } else {
+            space = load_space(&st, &space_id).await?;
+        }
+    }
     if space.status != "LIVE" {
         return Err(ApiError::BadRequest("Space is not currently live!".into()));
     }
@@ -442,7 +754,11 @@ async fn join(
         }
         None => {
             let id = new_id();
-            let role = if user_id.as_deref() == Some(space.host_id.as_str()) { "HOST" } else { "GUEST" };
+            let role = if user_id.as_deref() == Some(space.host_id.as_str()) {
+                "HOST"
+            } else {
+                "GUEST"
+            };
             sqlx::query_as::<_, Participant>(sqlf!(
                 "INSERT INTO space_participants
                    (id, space_id, user_id, participant_session_id, livekit_identity, display_name,
@@ -463,11 +779,8 @@ async fn join(
         }
     };
 
-    let avatar: Option<String> = match &user_id {
-        Some(uid) => sqlx::query_scalar("SELECT avatar FROM users WHERE id = $1")
-            .bind(uid)
-            .fetch_one(&st.db)
-            .await?,
+    let avatar = match &user_id {
+        Some(uid) => crate::users::avatar_for(&st, uid).await?,
         None => None,
     };
     let is_admin = participant.role == "HOST" || participant.role == "CO_HOST";
@@ -503,7 +816,11 @@ async fn join(
             },
             "isRejoin": is_rejoin,
         }),
-        if is_rejoin { "Rejoined space successfully!" } else { "Joined space successfully!" },
+        if is_rejoin {
+            "Rejoined space successfully!"
+        } else {
+            "Joined space successfully!"
+        },
     ))
 }
 
@@ -546,7 +863,12 @@ struct Target {
 
 /// The participant a moderator is acting on, with its LiveKit room/identity.
 /// Nobody but the host (or an admin) can act on the host.
-async fn moderation_target(st: &AppState, user: &CurrentUser, space_id: &str, participant_id: &str) -> ApiResult<Target> {
+async fn moderation_target(
+    st: &AppState,
+    user: &CurrentUser,
+    space_id: &str,
+    participant_id: &str,
+) -> ApiResult<Target> {
     let space = load_space(st, space_id).await?;
     ensure_can_manage(st, &space, user).await?;
     let participant = sqlx::query_as::<_, Participant>(sqlf!(
@@ -560,12 +882,19 @@ async fn moderation_target(st: &AppState, user: &CurrentUser, space_id: &str, pa
     if participant.role == "HOST" && space.host_id != user.id && !user.is_admin {
         return Err(ApiError::Forbidden("The host can't be moderated!".into()));
     }
-    let room = space.livekit_room_name.clone().unwrap_or_else(|| LiveKit::room_name(&space.id));
+    let room = space
+        .livekit_room_name
+        .clone()
+        .unwrap_or_else(|| LiveKit::room_name(&space.id));
     let identity = participant
         .livekit_identity
         .clone()
         .unwrap_or_else(|| format!("participant:{}", participant.id));
-    Ok(Target { participant, room, identity })
+    Ok(Target {
+        participant,
+        room,
+        identity,
+    })
 }
 
 #[derive(Deserialize)]
@@ -581,15 +910,28 @@ async fn set_role(
     Json(body): Json<RoleBody>,
 ) -> ApiResult<Json<Value>> {
     if body.role != "CO_HOST" && body.role != "GUEST" {
-        return Err(ApiError::BadRequest("Role must be CO_HOST or GUEST!".into()));
+        return Err(ApiError::BadRequest(
+            "Role must be CO_HOST or GUEST!".into(),
+        ));
     }
     let space = load_space(&st, &space_id).await?;
     if space.host_id != user.id && !user.is_admin {
-        return Err(ApiError::Forbidden("Only the host can change roles!".into()));
+        return Err(ApiError::Forbidden(
+            "Only the host can change roles!".into(),
+        ));
     }
     let t = moderation_target(&st, &user, &space_id, &participant_id).await?;
     if t.participant.role == "HOST" {
-        return Err(ApiError::BadRequest("The host's role can't be changed!".into()));
+        return Err(ApiError::BadRequest(
+            "The host's role can't be changed!".into(),
+        ));
+    }
+    // Host actions (record, go live, moderate) need a signed-in account, so a
+    // guest made co-host would see buttons that all fail.
+    if body.role == "CO_HOST" && t.participant.user_id.is_none() {
+        return Err(ApiError::BadRequest(
+            "Only people signed in with a company account can be co-hosts.".into(),
+        ));
     }
     let p = sqlx::query_as::<_, Participant>(sqlf!(
         "UPDATE space_participants SET role = $2 WHERE id = $1 RETURNING {PARTICIPANT_COLS}"
@@ -603,7 +945,10 @@ async fn set_role(
     lk.set_attributes(
         &t.room,
         &t.identity,
-        HashMap::from([("role".into(), body.role.clone()), ("room_admin".into(), is_admin)]),
+        HashMap::from([
+            ("role".into(), body.role.clone()),
+            ("room_admin".into(), is_admin),
+        ]),
     )
     .await;
     Ok(ok(p, "Role updated"))
@@ -647,7 +992,11 @@ async fn stop_track(
     let source = match body.source.as_str() {
         "camera" => livekit_protocol::TrackSource::Camera,
         "microphone" => livekit_protocol::TrackSource::Microphone,
-        _ => return Err(ApiError::BadRequest("Source must be camera or microphone!".into())),
+        _ => {
+            return Err(ApiError::BadRequest(
+                "Source must be camera or microphone!".into(),
+            ));
+        }
     };
     let muted = body.muted.unwrap_or(true);
     let t = moderation_target(&st, &user, &space_id, &participant_id).await?;
@@ -686,9 +1035,20 @@ async fn set_backstage(
     .fetch_one(&st.db)
     .await?;
     st.livekit()?
-        .set_attributes(&t.room, &t.identity, HashMap::from([("backstage".into(), body.backstage.to_string())]))
+        .set_attributes(
+            &t.room,
+            &t.identity,
+            HashMap::from([("backstage".into(), body.backstage.to_string())]),
+        )
         .await;
-    Ok(ok(p, if body.backstage { "Moved backstage" } else { "Back on stream" }))
+    Ok(ok(
+        p,
+        if body.backstage {
+            "Moved backstage"
+        } else {
+            "Back on stream"
+        },
+    ))
 }
 
 #[cfg(test)]

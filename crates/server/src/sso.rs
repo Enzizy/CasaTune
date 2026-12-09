@@ -49,7 +49,12 @@ async fn session(
     auth::MaybeAuth(user): auth::MaybeAuth,
 ) -> Json<serde_json::Value> {
     let providers: Vec<&str> = st.cfg.oidc.iter().map(|p| p.id).collect();
-    Json(json!({ "signedIn": user.is_some(), "providers": providers }))
+    // emailInvites: whether the app should offer "invite by email".
+    Json(json!({
+        "signedIn": user.is_some(),
+        "providers": providers,
+        "emailInvites": st.mailer.is_some(),
+    }))
 }
 
 fn provider<'a>(st: &'a AppState, id: &str) -> ApiResult<&'a OidcProviderConfig> {
@@ -99,9 +104,7 @@ async fn login(State(st): State<AppState>, Query(q): Query<LoginQuery>) -> ApiRe
         ClientId::new(p.client_id.clone()),
         Some(ClientSecret::new(p.client_secret.clone())),
     )
-    .set_redirect_uri(
-        RedirectUrl::new(redirect_uri(&st, p.id)).map_err(|e| anyhow::anyhow!(e))?,
-    );
+    .set_redirect_uri(RedirectUrl::new(redirect_uri(&st, p.id)).map_err(|e| anyhow::anyhow!(e))?);
 
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
     let mut req = client
@@ -166,7 +169,8 @@ async fn callback(
 ) -> Response {
     match finish_login(&st, &provider_id, q, &headers).await {
         Ok(Finished::Web { token, return_to }) => {
-            let cookie = auth::session_cookie(token, st.cfg.secure_cookies(), st.cfg.session_ttl_days);
+            let cookie =
+                auth::session_cookie(token, st.cfg.secure_cookies(), st.cfg.session_ttl_days);
             (jar.add(cookie), Redirect::to(&return_to)).into_response()
         }
         Ok(Finished::Desktop { code }) => {
@@ -225,7 +229,9 @@ async fn finish_login(
     }
 
     let p = provider(st, provider_id).map_err(|e| anyhow::anyhow!(e.to_string()))?;
-    let meta = metadata(st, p).await.map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let meta = metadata(st, p)
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let client = CoreClient::from_provider_metadata(
         meta,
         ClientId::new(p.client_id.clone()),
@@ -292,7 +298,9 @@ async fn finish_login(
         return Ok(Finished::Desktop { code });
     }
 
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok());
     let token = auth::create_session(&st.db, &user_id, "web", ua, st.cfg.session_ttl_days)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -319,7 +327,9 @@ async fn desktop_exchange(
     .fetch_optional(&st.db)
     .await?;
     let user_id = user_id.ok_or(ApiError::Unauthorized)?;
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok());
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok());
     let token =
         auth::create_session(&st.db, &user_id, "desktop", ua, st.cfg.session_ttl_days).await?;
     Ok(Json(json!({ "token": token })))
@@ -331,7 +341,10 @@ async fn logout(
     jar: CookieJar,
 ) -> ApiResult<impl IntoResponse> {
     auth::delete_session_for(&st.db, auth::request_token(&headers)).await?;
-    Ok((jar.add(auth::clear_cookie(st.cfg.secure_cookies())), ok((), "Signed out")))
+    Ok((
+        jar.add(auth::clear_cookie(st.cfg.secure_cookies())),
+        ok((), "Signed out"),
+    ))
 }
 
 async fn me(State(st): State<AppState>, Auth(user): Auth) -> ApiResult<Json<serde_json::Value>> {

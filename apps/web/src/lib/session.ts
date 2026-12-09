@@ -17,6 +17,8 @@ export type SessionInfo = {
   signedIn: boolean;
   /** SSO providers the server has configured, e.g. ["google", "microsoft"]. */
   providers: string[];
+  /** The server can send email (SMTP set up); otherwise hide email invites. */
+  emailInvites?: boolean;
 };
 
 export function useSession() {
@@ -34,6 +36,7 @@ export function useSession() {
     isLoaded: !isLoading,
     isSignedIn: data?.signedIn === true,
     providers: data?.providers ?? [],
+    emailInvites: data?.emailInvites === true,
   };
 }
 

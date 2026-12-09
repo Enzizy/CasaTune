@@ -62,6 +62,7 @@ import ShareLinkDialog from "@/components/shared/ShareLinkDialog";
 import { toast } from "@/lib/toast";
 import { useCommentsRailResizer } from "@/components/shared/CommentsRailResizer";
 import { useScreenRecordingContext } from "@/components/ScreenRecorder/ScreenRecordingProvider";
+import { FEATURES } from "@/lib/features";
 
 const PROJECTS_PER_PAGE = 8;
 const shareUrlFor = (token: string) =>
@@ -797,7 +798,7 @@ const SpaceOutputs = ({
                 : undefined
             }
             onShare={
-              canManage && activeTake.session
+              FEATURES.shareLinks && canManage && activeTake.session
                 ? () => onShareSession(activeTake.session as RecordingSession)
                 : undefined
             }
@@ -1349,16 +1350,22 @@ export const ProjectDetail = ({ spaceId }: { spaceId: string }) => {
 
 type ProjectFilter = "all" | "space" | "screen" | "upload";
 
-const PROJECT_FILTERS: {
+type ProjectFilterOption = {
   value: ProjectFilter;
   label: string;
   icon: typeof FiFolder;
-}[] = [
+};
+
+const PROJECT_FILTERS: ProjectFilterOption[] = ([
   { value: "all", label: "All projects", icon: FiFolder },
   { value: "space", label: "Space recordings", icon: FiVideo },
   { value: "screen", label: "Screen recordings", icon: FiMonitor },
   { value: "upload", label: "Uploaded videos", icon: FiUploadCloud },
-];
+] satisfies ProjectFilterOption[]).filter(
+  (item) =>
+    (item.value !== "screen" || FEATURES.screenRecorder) &&
+    (item.value !== "upload" || FEATURES.videoUpload),
+);
 
 const RecordingsLibrary = () => {
   const navigate = useNavigate();
@@ -1425,7 +1432,7 @@ const RecordingsLibrary = () => {
         </div>
         {/* Always shown, even before the first recording. */}
         <div className="flex shrink-0 items-center gap-2">
-          <UploadVideoButton variant="brand" />
+          {FEATURES.videoUpload && <UploadVideoButton variant="brand" />}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1539,11 +1546,11 @@ const RecordingsLibrary = () => {
         </section>
       ) : null}
 
-      {(filter === "all" || filter === "screen") && (
+      {FEATURES.screenRecorder && (filter === "all" || filter === "screen") && (
         <ScreenRecordingsSection recordings={recordedScreenRecs} />
       )}
 
-      {(filter === "all" || filter === "upload") && (
+      {FEATURES.videoUpload && (filter === "all" || filter === "upload") && (
         <ScreenRecordingsSection
           recordings={uploadedRecs}
           title="Uploaded videos"

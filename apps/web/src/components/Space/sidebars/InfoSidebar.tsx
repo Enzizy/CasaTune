@@ -4,6 +4,7 @@ import { useParams } from "react-router-dom";
 import { useGetSpaceByJoinCode, useUpdateSpace, useSendSpaceInvite } from "@/hooks/useSpace";
 import { useGetMe } from "@/hooks/useUserQuery";
 import { toast } from "@/lib/toast";
+import { useSession } from "@/lib/session";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -32,6 +33,7 @@ const InfoSidebar: React.FC<SidebarContentProps> = ({ onClose }) => {
   const isHost = !!user && !!spaceData && user.id === spaceData.host?.id;
 
   const sendInvite = useSendSpaceInvite(spaceData?.id ?? "");
+  const { emailInvites } = useSession();
 
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
@@ -230,6 +232,7 @@ const InfoSidebar: React.FC<SidebarContentProps> = ({ onClose }) => {
                 </div>
               </div>
 
+              {emailInvites && (
               <div className="flex flex-col gap-1.5">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-foreground/60">
                   <Mail size={13} />
@@ -261,6 +264,7 @@ const InfoSidebar: React.FC<SidebarContentProps> = ({ onClose }) => {
                   </button>
                 </form>
               </div>
+              )}
 
               {spaceData?.joinCode && (
                 <div className="flex flex-col gap-1.5">

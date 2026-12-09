@@ -11,11 +11,13 @@ mod config;
 mod crypto;
 mod error;
 mod livekit;
+mod mailer;
 mod misc;
 mod outputs;
 mod realtime;
 mod recordings;
 mod spaces;
+mod settings;
 mod sso;
 mod state;
 mod storage;
@@ -86,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
         cfg: Arc::new(cfg),
         oidc_http,
         storage,
+        mailer: mailer::Mailer::from_env()?.map(Arc::new),
         realtime: realtime.clone(),
         worker_wake: Arc::default(),
     };
@@ -115,6 +118,8 @@ fn router(state: AppState) -> Router {
         .nest("/recording", recordings::routes())
         .nest("/output", outputs::routes())
         .nest("/usage", misc::usage_routes())
+        .nest("/settings", settings::routes())
+        .route("/search", get(spaces::search))
         .route("/livekit/webhook", post(misc::livekit_webhook))
         .route("/health", get(misc::health));
 

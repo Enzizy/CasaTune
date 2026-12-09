@@ -15,6 +15,7 @@ import type { Space } from "@/types/spaceTypes";
 import CallWarningDialog from "@/components/Space/ui/CallWarningDialog";
 import { usePresence } from "@/hooks/usePresence";
 import { useScreenRecordingContext } from "@/components/ScreenRecorder/ScreenRecordingProvider";
+import { FEATURES } from "@/lib/features";
 
 const UpcomingSessionsSkeleton = () => (
   <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/50 bg-primary">
@@ -133,7 +134,7 @@ const QuickActions = () => {
       icon: <CalendarDays size={18} />,
       onClick: () => setIsScheduleOpen(true),
     },
-    {
+    FEATURES.screenRecorder && {
       id: 4,
       title: "Screen Recorder",
       description: "Capture your screen",
@@ -153,11 +154,11 @@ const QuickActions = () => {
       // spans the row so the 2-column grid doesn't leave a hole.
       className: "max-sm:col-span-2",
     },
-  ];
+  ].filter((action) => !!action);
 
   return (
     <div className="mx-auto w-full max-w-5xl px-2 py-6 md:py-12">
-      <div className="mx-auto grid max-w-3xl grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      <div className={`mx-auto grid max-w-3xl grid-cols-2 gap-3 sm:grid-cols-3 ${actions.length > 3 ? "lg:grid-cols-4" : ""}`}>
         {actions.map((action) => (
           <ActionCard
             key={action.id}

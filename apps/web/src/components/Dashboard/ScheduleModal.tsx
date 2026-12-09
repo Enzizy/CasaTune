@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlignLeft, Loader2, Users, X } from "lucide-react";
 import { useScheduleSpace } from "@/hooks/useSpace";
+import { useSession } from "@/lib/session";
 import { toast } from "@/lib/toast";
 import MeetingDateTimePicker from "./MeetingDateTimePicker";
 
@@ -33,6 +34,8 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
   const [invitees, setInvitees] = useState<string[]>([]);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const { mutateAsync: scheduleSpace, isPending } = useScheduleSpace();
+  // Without email on the server, people get the link from the Calendar instead.
+  const { emailInvites } = useSession();
 
   useEffect(() => {
     if (open) {
@@ -79,14 +82,8 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
 
   if (!open) return null;
 
-  // A valid email typed but not yet committed still counts as an invitee.
-  const pendingInvitee = inviteeInput.trim().toLowerCase();
-  const hasInvitee =
-    invitees.length > 0 || (!!pendingInvitee && EMAIL_RE.test(pendingInvitee));
   const canSubmit =
     title.trim().length > 0 &&
-    description.trim().length > 0 &&
-    hasInvitee &&
     !Number.isNaN(startAt.getTime()) &&
     startAt.getTime() > Date.now();
 
@@ -122,20 +119,23 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
     }
 
     try {
-      await scheduleSpace({
+      const scheduled = await scheduleSpace({
         // Throwaway at schedule time - the host is rematched by role on start.
         participantSessionId: crypto.randomUUID(),
         title: title.trim() || undefined,
         description: description.trim() || undefined,
         scheduledFor: startAt.toISOString(),
         durationMinutes,
-        invitees: finalInvitees,
+        invitees: emailInvites ? finalInvitees : [],
       });
 
+      const emailed = (scheduled as { emailed?: boolean } | undefined)?.emailed;
       toast.success(
-        finalInvitees.length === 1
-          ? `Invite sent to ${finalInvitees[0]}`
-          : `Invites sent to ${finalInvitees.length} people`,
+        emailed
+          ? finalInvitees.length === 1
+            ? `Scheduled. Invite sent to ${finalInvitees[0]}`
+            : `Scheduled. Invites sent to ${finalInvitees.length} people`
+          : "Scheduled. Copy its link from the Calendar to invite people.",
       );
       requestClose();
     } catch {
@@ -199,7 +199,8 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
               }}
             />
 
-            {/* Invitees */}
+            {/* Invitees (only when the server can send email) */}
+            {emailInvites && (
             <div className="flex min-h-10 items-center gap-2.5 overflow-x-auto rounded-lg border border-border/50 bg-primary/40 px-3 py-1.5 transition-colors scrollbar-hide focus-within:border-fg-faint">
               <Users size={16} className="shrink-0 text-fg-subtle" />
               {invitees.map((email) => (
@@ -236,10 +237,11 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
                   }
                 }}
                 onBlur={commitInvitee}
-                placeholder={invitees.length ? "" : "Invite people by email"}
+                placeholder={invitees.length ? "" : "Invite people by email (optional)"}
                 className="h-7 min-w-[120px] flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-fg-faint"
               />
             </div>
+            )}
 
             {/* Description */}
             <div className="flex items-start gap-2.5 rounded-lg border border-border/50 bg-primary/40 px-3 py-2.5 transition-colors focus-within:border-fg-faint">

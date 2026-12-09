@@ -25,6 +25,7 @@ import UserAvatar from "../ui/UserAvatar";
 import { AudioLinesIcon } from "@/components/shared/ui/audio-lines";
 import { useGetMe } from "@/hooks/useUserQuery";
 import { useSendSpaceInvite } from "@/hooks/useSpace";
+import { useSession } from "@/lib/session";
 import { toast } from "@/lib/toast";
 import { useStartingMedia } from "./StartingMediaContext";
 import { getParticipantAvatar } from "@/lib/participantAvatar";
@@ -172,6 +173,7 @@ const InvitePanel = ({ roomCode, spaceId, onDismiss }: InvitePanelProps) => {
   const [email, setEmail] = useState("");
   const inviteLink = `${window.location.origin}/${roomCode}`;
   const sendInvite = useSendSpaceInvite(spaceId);
+  const { emailInvites } = useSession();
 
   const handleCopy = async () => {
     try {
@@ -236,6 +238,9 @@ const InvitePanel = ({ roomCode, spaceId, onDismiss }: InvitePanelProps) => {
           </button>
         </div>
 
+        {/* Email invites only when the server can send email. */}
+        {emailInvites && (
+          <>
         {/* Divider */}
         <div className="flex items-center gap-3">
           <div className="h-px flex-1 bg-border" />
@@ -270,6 +275,8 @@ const InvitePanel = ({ roomCode, spaceId, onDismiss }: InvitePanelProps) => {
             {sendInvite.isPending ? "Sending…" : <><FiSend size={14} /><span>Send</span></>}
           </button>
         </form>
+          </>
+        )}
       </div>
     </div>
   );

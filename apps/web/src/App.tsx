@@ -6,6 +6,7 @@ import RecordingChunkDrainer from "@/components/Space/recording/RecordingChunkDr
 import { lazy, Suspense } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import AppLoader from "@/components/shared/AppLoader";
+import { FEATURES } from "@/lib/features";
 
 // Only the sign-in page ships in the main bundle; every other page (and the
 // call/recorder code behind it) downloads when it's first visited.
@@ -90,15 +91,22 @@ const App = () => {
       <Route
         path="/dashboard/screen-recorder"
         element={
-          <ProtectedRoute>
-            <ScreenRecorderPage />
-          </ProtectedRoute>
+          FEATURES.screenRecorder ? (
+            <ProtectedRoute>
+              <ScreenRecorderPage />
+            </ProtectedRoute>
+          ) : (
+            <Navigate to="/dashboard/home" replace />
+          )
         }
       />
       <Route path="/meeting-ended" element={<MeetingEndedPage />} />
       {/* Public share link - no ProtectedRoute: the token is the credential.
           Must stay above /:roomId, which would otherwise swallow it. */}
-      <Route path="/share/:token" element={<SharedRecordingPage />} />
+      <Route
+        path="/share/:token"
+        element={FEATURES.shareLinks ? <SharedRecordingPage /> : <Navigate to="/" replace />}
+      />
       <Route
         path="/:roomId"
         element={

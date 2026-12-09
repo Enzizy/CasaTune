@@ -27,7 +27,12 @@ pub struct Storage {
 impl Storage {
     /// From `S3_*` env vars; `None` when storage isn't configured.
     pub fn from_env() -> Result<Option<Self>> {
-        let var = |n: &str| std::env::var(n).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+        let var = |n: &str| {
+            std::env::var(n)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
         let (Some(endpoint), Some(bucket), Some(key), Some(secret)) = (
             var("S3_ENDPOINT"),
             var("S3_BUCKET"),
@@ -60,8 +65,12 @@ impl Storage {
     /// upload must match what the server validated.
     pub fn presign_put(&self, key: &str, content_type: &str, size: u64) -> String {
         let mut action = self.public.put_object(Some(&self.creds), key);
-        action.headers_mut().insert("content-type", content_type.to_string());
-        action.headers_mut().insert("content-length", size.to_string());
+        action
+            .headers_mut()
+            .insert("content-type", content_type.to_string());
+        action
+            .headers_mut()
+            .insert("content-length", size.to_string());
         action.sign(PUT_URL_TTL).to_string()
     }
 
@@ -72,17 +81,35 @@ impl Storage {
         if let Some(name) = download_name {
             let safe: String = name
                 .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || " .-_()".contains(c) { c } else { '_' })
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || " .-_()".contains(c) {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
                 .collect();
-            action
-                .query_mut()
-                .insert("response-content-disposition", format!("attachment; filename=\"{safe}\""));
+            action.query_mut().insert(
+                "response-content-disposition",
+                format!("attachment; filename=\"{safe}\""),
+            );
         }
         action.sign(GET_URL_TTL).to_string()
     }
 
+    /// A plain GET link that lasts `ttl` (avatars, shown for days).
+    pub fn presign_get_for(&self, key: &str, ttl: Duration) -> String {
+        self.public
+            .get_object(Some(&self.creds), key)
+            .sign(ttl)
+            .to_string()
+    }
+
     pub async fn exists(&self, key: &str) -> Result<bool> {
-        let url = self.internal.head_object(Some(&self.creds), key).sign(INTERNAL_TTL);
+        let url = self
+            .internal
+            .head_object(Some(&self.creds), key)
+            .sign(INTERNAL_TTL);
         let res = self.http.head(url).send().await?;
         match res.status().as_u16() {
             200 => Ok(true),
@@ -93,7 +120,10 @@ impl Storage {
 
     /// Download an object to a file. `Ok(false)` when it doesn't exist.
     pub async fn download_to(&self, key: &str, dest: &Path) -> Result<bool> {
-        let url = self.internal.get_object(Some(&self.creds), key).sign(INTERNAL_TTL);
+        let url = self
+            .internal
+            .get_object(Some(&self.creds), key)
+            .sign(INTERNAL_TTL);
         let mut res = self.http.get(url).send().await?;
         if res.status().as_u16() == 404 {
             return Ok(false);
@@ -111,7 +141,10 @@ impl Storage {
 
     /// Append an object's bytes to an open file. `Ok(false)` when missing.
     pub async fn append_to(&self, key: &str, file: &mut tokio::fs::File) -> Result<bool> {
-        let url = self.internal.get_object(Some(&self.creds), key).sign(INTERNAL_TTL);
+        let url = self
+            .internal
+            .get_object(Some(&self.creds), key)
+            .sign(INTERNAL_TTL);
         let mut res = self.http.get(url).send().await?;
         if res.status().as_u16() == 404 {
             return Ok(false);
@@ -127,7 +160,10 @@ impl Storage {
 
     /// First bytes of an object (to sniff container headers).
     pub async fn head_bytes(&self, key: &str, n: usize) -> Result<Option<Vec<u8>>> {
-        let url = self.internal.get_object(Some(&self.creds), key).sign(INTERNAL_TTL);
+        let url = self
+            .internal
+            .get_object(Some(&self.creds), key)
+            .sign(INTERNAL_TTL);
         let res = self
             .http
             .get(url)
@@ -147,7 +183,10 @@ impl Storage {
     pub async fn upload_file(&self, key: &str, path: &Path, content_type: &str) -> Result<u64> {
         let file = tokio::fs::File::open(path).await?;
         let size = file.metadata().await?.len();
-        let url = self.internal.put_object(Some(&self.creds), key).sign(INTERNAL_TTL);
+        let url = self
+            .internal
+            .put_object(Some(&self.creds), key)
+            .sign(INTERNAL_TTL);
         let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
         let res = self
             .http
@@ -158,13 +197,20 @@ impl Storage {
             .send()
             .await?;
         if !res.status().is_success() {
-            bail!("storage PUT {key} returned {}: {}", res.status(), res.text().await.unwrap_or_default());
+            bail!(
+                "storage PUT {key} returned {}: {}",
+                res.status(),
+                res.text().await.unwrap_or_default()
+            );
         }
         Ok(size)
     }
 
     pub async fn delete(&self, key: &str) -> Result<()> {
-        let url = self.internal.delete_object(Some(&self.creds), key).sign(INTERNAL_TTL);
+        let url = self
+            .internal
+            .delete_object(Some(&self.creds), key)
+            .sign(INTERNAL_TTL);
         let res = self.http.delete(url).send().await?;
         if !res.status().is_success() && res.status().as_u16() != 404 {
             bail!("storage DELETE {key} returned {}", res.status());

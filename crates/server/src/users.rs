@@ -2,7 +2,10 @@
 
 use serde::Serialize;
 
-use crate::{error::ApiResult, state::{AppState, new_id}};
+use crate::{
+    error::ApiResult,
+    state::{AppState, new_id},
+};
 
 /// Creates the user on first sign-in, refreshes name/avatar on later ones
 /// (unless they customised their profile in-app). Returns the user id.
@@ -50,6 +53,9 @@ pub struct Me {
     pub name: String,
     pub email: String,
     pub avatar: Option<String>,
+    /// An uploaded picture; replaces `avatar` with a signed URL in `me`.
+    #[serde(skip)]
+    pub avatar_key: Option<String>,
     pub is_admin: bool,
     /// The web app still reads a plan; everyone in-house gets everything.
     #[sqlx(skip)]
@@ -68,7 +74,7 @@ pub struct Me {
 
 pub async fn me(st: &AppState, user_id: &str) -> ApiResult<Me> {
     let mut me = sqlx::query_as::<_, Me>(
-        "SELECT id, name, email, avatar, is_admin, cloud_backup_enabled, target_fps,
+        "SELECT id, name, email, avatar, avatar_key, is_admin, cloud_backup_enabled, target_fps,
                 video_resolution, audio_sample_rate, noise_suppression, auto_gain_control,
                 echo_cancellation, recording_mode
          FROM users WHERE id = $1",
@@ -76,7 +82,33 @@ pub async fn me(st: &AppState, user_id: &str) -> ApiResult<Me> {
     .bind(user_id)
     .fetch_one(&st.db)
     .await?;
+    me.avatar = avatar_url(st, me.avatar.take(), me.avatar_key.as_deref());
     me.plan = "PRO";
     me.needs_onboarding = false;
     Ok(me)
+}
+
+/// Signed links to uploaded pictures last this long (S3 allows up to 7 days).
+const AVATAR_URL_TTL: std::time::Duration = std::time::Duration::from_secs(6 * 24 * 3600);
+
+/// What to show as someone's picture: their upload if any, else the SSO one.
+pub fn avatar_url(
+    st: &AppState,
+    avatar: Option<String>,
+    avatar_key: Option<&str>,
+) -> Option<String> {
+    match (avatar_key, &st.storage) {
+        (Some(key), Some(storage)) => Some(storage.presign_get_for(key, AVATAR_URL_TTL)),
+        _ => avatar,
+    }
+}
+
+/// `avatar_url` for a user id (None for guests).
+pub async fn avatar_for(st: &AppState, user_id: &str) -> ApiResult<Option<String>> {
+    let row: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT avatar, avatar_key FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&st.db)
+            .await?;
+    Ok(row.and_then(|(avatar, key)| avatar_url(st, avatar, key.as_deref())))
 }

@@ -84,6 +84,10 @@ server already runs nginx, follow [deploy/nginx.conf.example](deploy/nginx.conf.
 
 Open TCP 80, 443 and 7881, and UDP 443 and 50000–50100, in the server's firewall.
 
+### Email invites (optional)
+
+Set `SMTP_URL` and `SMTP_FROM` in `deploy/.env` (see `.env.example`), then `docker compose up -d`. Invitees to a scheduled session then get an email with a calendar invite, and calls get an "Invite by email" field. Without SMTP everything else works and people share the link instead.
+
 ### Backups
 
 [deploy/backup.sh](deploy/backup.sh) dumps the database, snapshots the

@@ -172,7 +172,13 @@ const ParticipantRow = ({
   const targetIsCoHost = participant.attributes.role === "CO_HOST";
   const canModerate = isModerator && !participant.isLocal && !targetIsHost;
   // Only the actual host assigns/removes co-hosts.
-  const canManageRole = isHost && !participant.isLocal && !targetIsHost;
+  // Co-hosts need a company account (host actions require sign-in), so a
+  // signed-out guest can only be dismissed, never promoted.
+  const canManageRole =
+    isHost &&
+    !participant.isLocal &&
+    !targetIsHost &&
+    (targetIsCoHost || participant.attributes.isGuest !== "true");
   // Backstage works on anyone, yourself included (to produce off camera),
   // but only the host can put the host backstage.
   const isBackstage = participant.attributes.backstage === "true";

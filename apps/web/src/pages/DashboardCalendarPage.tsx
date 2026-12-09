@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Link2,
   Mail,
   Monitor,
   Plus,
@@ -356,6 +357,24 @@ const DashboardCalendarPage = () => {
                     : "Recorded"}
           </span>
         </button>
+        {isUpcoming && (
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(`${window.location.origin}/${event.joinCode}`)
+                .then(
+                  () => toast.success("Link copied. Send it to the people you're recording with."),
+                  () => toast.error("Couldn't copy the link."),
+                );
+            }}
+            aria-label={`Copy the link to ${event.title}`}
+            title="Copy invite link"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 transition-all hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 cursor-pointer max-md:opacity-100"
+          >
+            <Link2 size={15} />
+          </button>
+        )}
         {onDelete ? (
           <button
             type="button"

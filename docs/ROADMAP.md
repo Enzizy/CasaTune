@@ -45,17 +45,18 @@ lights up as soon as its endpoints land.
 - [x] Maintenance loop: stalled-upload recovery, takes left running after a space ended, chunk cleanup 24 h after a track is finished
 - [ ] Gap filling and cross-participant alignment (the "aligned" variant): pauses and recorder restarts are currently joined back to back
 - [ ] Composite (everyone in one video) download
-- [ ] Screen recorder sessions and uploaded videos
-- [ ] Share links and comments for recordings
+- [ ] Screen recorder sessions and uploaded videos (hidden in the app until built: `apps/web/src/lib/features.ts`)
+- [ ] Share links and comments for recordings (hidden too)
 - [ ] LiveKit webhook: participant connection state, abandoned-take recovery
 - [ ] Cloud backup recording (RoomComposite egress to S3 storage)
 
 ## Phase 4: Library and collaboration
 
-- [ ] Projects library and server-side search (command menu)
+- [x] Server-side search in the command menu: your sessions by title, a take's title, or who was in them (`GET /search`)
 - [ ] Share links and threaded comments with timestamps
-- [ ] Scheduling with calendar invites (ICS) by email over SMTP
-- [ ] Profile and recording preferences (settings page endpoints)
+- [x] Scheduling: sessions for later show on the Calendar with a copy-link button and start when someone joins. With `SMTP_URL` set, invitees get an email with a calendar invite (ICS), and "Invite by email" appears in the call; without it those fields stay hidden
+- [x] Profile and recording preferences: name, profile picture, recording quality (`/settings/*`)
+- [x] Co-hosts must be signed in with a company account (host actions need one), so a guest can't be made co-host
 - [ ] Remove remaining Openside-era UI that doesn't apply: plan/usage widgets and the onboarding survey (the plan and self-host settings pages are already gone)
 
 ## Phase 5: Desktop superpowers
