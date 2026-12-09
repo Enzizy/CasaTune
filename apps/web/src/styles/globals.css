@@ -1,0 +1,338 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+  NEUTRALS - a four-step surface ramp plus one border, per theme:
+
+    background    - the base canvas
+    primary       - raised surface (cards, panels, inputs)
+    muted         - subtle fill (hover states, chips, track backgrounds)
+    border        - hairlines; always one step past `muted` so a bordered
+                    muted element still reads as an edge in BOTH themes
+    foreground    - text / strong neutral
+
+  TEXT - never hand-pick an opacity for text. Four opaque tiers, each mixed
+  toward the canvas so it stays consistent on any surface:
+
+    text-foreground   - titles, primary copy
+    text-fg-muted     - secondary copy, active icons
+    text-fg-subtle    - metadata, labels, inactive icons
+    text-fg-faint     - separators, placeholders, disabled
+
+  ACCENTS - `brand` is the single decorative accent (user-overridable). Status
+  meaning goes through the semantic four, which are tuned per theme so they
+  hold contrast on white and don't glow on black:
+
+    success | warning | danger | info
+
+    solid fill        bg-danger  + text-white
+    tinted badge      bg-danger/10 text-danger ring-1 ring-danger/25
+    quiet control     text-danger hover:bg-danger/10
+
+  Legacy token names (call-*, secondary*, accent, destructive, …) are kept below
+  purely as aliases that resolve to one of the above, so nothing breaks.
+*/
+:root {
+  --radius: 0.625rem;
+
+  --background: #ffffff;
+  --foreground: #131316;
+  --primary: #f1f1f4;
+  --muted: #ebebf0;
+  --border: #dededf;
+  --brand: #0041aa;
+
+  /* Darker/denser than their dark-theme twins so they carry on white. */
+  --success: #0d9163;
+  --warning: #b25e09;
+  --danger: #d92d20;
+  --info: #0369a1;
+
+  --selection-background: var(--foreground);
+  --selection-text: var(--background);
+}
+
+.dark {
+  --background: #0a0a0b;
+  --foreground: #f4f4f5;
+  --primary: #141417;
+  --muted: #1f1f23;
+  --border: #2b2b31;
+  --brand: #0041aa;
+
+  /* Lifted and desaturated: saturated mid-tones vibrate on a black canvas. */
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --info: #38bdf8;
+}
+
+/* Fills a use-case progress segment on the landing page. */
+@keyframes usecase-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Hero entrance on the home page, the only entrance animation on the
+   marketing pages. Plain CSS so it plays as soon as the
+   prerendered HTML paints, instead of waiting for the app's JavaScript.
+   Each item sets --i for its place in the stagger. */
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(6px);
+  }
+}
+
+@keyframes hero-box {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+}
+
+.hero-rise,
+.hero-box {
+  animation: hero-rise 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(0.1s + var(--i, 0) * 0.18s);
+}
+
+.hero-box {
+  animation-name: hero-box;
+  animation-duration: 1.2s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-rise,
+  .hero-box {
+    animation: none;
+  }
+}
+
+/* A reaction rising off the landing hero's call mockup (SpaceBlueprint),
+   like reaction-float-up in the real call. */
+@keyframes space-reaction-float {
+  0% {
+    transform: translateY(0) scale(0.85);
+    opacity: 0;
+  }
+  50% {
+    transform: translateY(-110px) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-220px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+/* Landing page palette. Follows the app theme (system by default). */
+.landing {
+  --background: #ffffff;
+  --foreground: #131313;
+  --primary: #f0f0f0;
+  --muted: #e2e2e2;
+  --border: #dcdcdc;
+  --landing-chip: #eaeaea;
+  --landing-line: #ececec;
+  --landing-faint: #e6e6e6;
+  --landing-brand-tint: #d3e0f5;
+  --landing-brand-soft: #ebf0f8;
+  --landing-brand-mid: #ccd9ee;
+  --landing-brand-text: #0041aa;
+  --selection-background: var(--foreground);
+  --selection-text: var(--background);
+}
+
+/* Height of the home hero band: the screen, or the hero copy plus the
+   screenshot box below it (4:3 on phones, 16:9 from sm up) if that's taller.
+   The inner pages draw the hero artwork at this same height so it sits exactly
+   where it does on the home page, just cut off below their shorter band. */
+.landing {
+  --hero-art-height: max(100vh, calc((100vw - 2rem) * 4 / 3 + 41rem));
+}
+
+@media (min-width: 24rem) {
+  .landing {
+    --hero-art-height: max(100vh, calc((100vw - 2rem) * 4 / 3 + 34.25rem));
+  }
+}
+
+@media (min-width: 30rem) {
+  .landing {
+    --hero-art-height: max(100vh, calc((100vw - 2rem) * 4 / 3 + 31.5rem));
+  }
+}
+
+@media (min-width: 40rem) {
+  .landing {
+    --hero-art-height: max(100vh, calc(min(100vw - 3rem, 64rem) * 9 / 16 + 38rem));
+  }
+}
+
+@media (min-width: 64rem) {
+  .landing {
+    --hero-art-height: max(100vh, calc(min(100vw - 3rem, 64rem) * 9 / 16 + 33rem));
+  }
+}
+
+.dark .landing {
+  --background: #0c0c0d;
+  --foreground: #f2f2f3;
+  --primary: #161618;
+  --muted: #232326;
+  --border: #29292d;
+  --landing-chip: #1f1f22;
+  --landing-line: #1c1c1f;
+  --landing-faint: #222225;
+  --landing-brand-tint: #15294d;
+  --landing-brand-soft: #0d1830;
+  --landing-brand-mid: #1b3566;
+  --landing-brand-text: #7ea6ff;
+}
+
+@theme inline {
+  /* Neutrals */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+
+  /* Text tiers - opaque, so they read the same on every surface */
+  --color-fg-muted: color-mix(in oklab, var(--foreground) 68%, var(--background));
+  --color-fg-subtle: color-mix(in oklab, var(--foreground) 48%, var(--background));
+  --color-fg-faint: color-mix(in oklab, var(--foreground) 30%, var(--background));
+
+  /* Accents */
+  --color-brand: var(--brand);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+
+  /* Legacy aliases - every old token collapses into one of the seven */
+  --color-primary-text: var(--background);
+  --color-primary-hover: var(--muted);
+  --color-primary-border: var(--border);
+  --color-secondary: var(--background);
+  --color-secondary-text: var(--foreground);
+  --color-call-border: var(--border);
+  --color-call-background: var(--background);
+  --color-call-primary: var(--muted);
+  --color-popover: var(--background);
+  --color-popover-foreground: var(--foreground);
+  --color-muted-foreground: var(--color-fg-muted);
+  --color-accent: var(--muted);
+  --color-destructive: var(--danger);
+  --color-input: var(--border);
+  --color-ring: var(--brand);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+::selection {
+  background-color: var(--selection-background);
+  color: var(--selection-text);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: "Public Sans", sans-serif;
+  }
+
+  /* Give all links and buttons a pointer cursor */
+  a,
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  /* Keep the correct cursor for disabled controls */
+  button:disabled,
+  button[disabled],
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  /* Prevent default image dragging behavior */
+  img {
+    -webkit-user-drag: none;
+    -khtml-user-drag: none;
+    -moz-user-drag: none;
+    -o-user-drag: none;
+    user-drag: none;
+    pointer-events: auto;
+  }
+}
+
+html {
+  overscroll-behavior: none;
+  scroll-behavior: smooth;
+}
+
+.font-bricolage {
+  font-family: "Bricolage Grotesque", sans-serif;
+}
+
+/* Equalizer bars for the "now playing" track thumbnail marker. */
+@keyframes nowplaying {
+  0%,
+  100% {
+    height: 30%;
+  }
+  50% {
+    height: 100%;
+  }
+}
+.animate-nowplaying {
+  animation: nowplaying 850ms ease-in-out infinite;
+}
+
+/* Shiny loading skeleton: a soft base tint with a highlight sweeping across. */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+.skeleton-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: color-mix(in oklab, var(--color-foreground) 8%, transparent);
+}
+.skeleton-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--color-foreground) 10%, transparent),
+    transparent
+  );
+  animation: shimmer 1.5s infinite;
+}
+
+/* Hide scrollbar utility */
+.scrollbar-hide {
+  -ms-overflow-style: none; /* IE and Edge */
+  scrollbar-width: none; /* Firefox */
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none; /* Chrome, Safari and Opera */
+}

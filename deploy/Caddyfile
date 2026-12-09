@@ -1,0 +1,17 @@
+# HTTPS front door. Caddy gets and renews Let's Encrypt certificates itself.
+# The three names come from deploy/.env.
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy casatune:4000
+}
+
+# LiveKit signalling (WebSocket). Media itself goes direct over 7881/tcp and UDP.
+{$LIVEKIT_DOMAIN} {
+	reverse_proxy livekit:7880
+}
+
+# Recording uploads/downloads (presigned S3 URLs). No size limit on uploads.
+{$FILES_DOMAIN} {
+	reverse_proxy storage:9000
+}

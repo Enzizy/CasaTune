@@ -1,0 +1,257 @@
+import {
+  CalendarDays,
+  ChevronDown,
+  Clapperboard,
+  FolderClosed,
+  House,
+  LogOut,
+  Settings,
+  User as UserIcon,
+} from "lucide-react";
+import { IoBugOutline } from "react-icons/io5";
+import { Link, useLocation } from "react-router-dom";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/shared/ui/dropdown-menu";
+import { useAuth } from "@/hooks/useAuth";
+import { useGetMe } from "@/hooks/useUserQuery";
+import { useUsage } from "@/hooks/useUsage";
+
+// Where "Report an issue" points. Set VITE_SUPPORT_URL to your tracker or a mailto: link.
+const SUPPORT_URL = import.meta.env.VITE_SUPPORT_URL || "mailto:it@example.com";
+
+/** Seconds -> "45m", "2h", "2h 30m". */
+const formatTime = (seconds: number) => {
+  const totalMinutes = Math.floor(seconds / 60);
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${m}m`;
+};
+
+const navLinks = [
+  { icon: House, name: "Home", to: "/dashboard/home" },
+  { icon: FolderClosed, name: "Projects", to: "/dashboard/project" },
+  { icon: CalendarDays, name: "Calendar", to: "/dashboard/calendar" },
+];
+
+interface DashboardSidebarProps {
+  isOpen: boolean;
+  /** Called after a nav link is clicked - lets the mobile drawer close itself. */
+  onNavigate?: () => void;
+}
+
+const DashboardSidebar = ({ isOpen, onNavigate }: DashboardSidebarProps) => {
+  const { pathname } = useLocation();
+  const { data: user, isLoading } = useGetMe();
+  const { logout } = useAuth();
+  const { data: usage } = useUsage();
+  // Metered plans only - self-host has no limit to show.
+  const credit =
+    usage && usage.limit !== null && usage.limit > 0
+      ? {
+          used: Math.min(usage.used, usage.limit),
+          limit: usage.limit,
+          remaining: usage.remaining ?? 0,
+          percent: Math.min(100, (usage.used / usage.limit) * 100),
+          low: usage.warning || usage.exhausted,
+        }
+      : null;
+
+  const navLinkClass = (isActive: boolean) =>
+    `flex h-10 items-center overflow-hidden rounded-md text-sm font-medium transition-colors ${
+      isActive ? "bg-muted text-foreground" : "text-foreground hover:bg-muted"
+    }`;
+
+  return (
+    <aside
+      className={`flex h-full shrink-0 flex-col overflow-hidden border-r border-border bg-background p-3 transition-[width] duration-200 ${
+        isOpen ? "w-56" : "w-[66px]"
+      }`}
+    >
+      <div className="mb-5 flex h-9 items-center overflow-hidden">
+        <span className="flex w-[42px] shrink-0 items-center justify-center">
+          <img
+            src="/logo/logo-light.svg"
+            className="h-auto w-5 shrink-0 select-none dark:hidden"
+            alt="CasaTune"
+          />
+          <img
+            src="/logo/logo-dark.svg"
+            className="hidden h-auto w-5 shrink-0 select-none dark:block"
+            alt="CasaTune"
+          />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-base font-bold uppercase tracking-wide text-foreground">
+          CasaTune
+        </span>
+      </div>
+
+      <nav className="flex flex-1 flex-col gap-1">
+        {navLinks.map(({ icon: Icon, name, to }) => {
+          const isActive = pathname === to;
+
+          return (
+            <Link
+              key={to}
+              to={to}
+              title={name}
+              onClick={onNavigate}
+              className={navLinkClass(isActive)}
+            >
+              <span className="flex w-[42px] shrink-0 items-center justify-center">
+                <Icon size={18} />
+              </span>
+              <span className="min-w-0 flex-1 truncate pr-3">{name}</span>
+            </Link>
+          );
+        })}
+        {/* Not built yet: shown so people know it's coming, but not a link. */}
+        <div
+          aria-disabled="true"
+          title="Editor · Coming soon"
+          className="flex h-10 cursor-not-allowed items-center overflow-hidden rounded-md text-sm font-medium text-fg-subtle"
+        >
+          <span className="flex w-[42px] shrink-0 items-center justify-center">
+            <Clapperboard size={18} />
+          </span>
+          <span className="min-w-0 flex-1 truncate">Editor</span>
+          <span className="mr-2 shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[0.65rem] font-semibold text-fg-muted">
+            Coming soon
+          </span>
+        </div>
+      </nav>
+
+      <div className="flex flex-col gap-1">
+        {credit && (
+          <div
+            title={`${formatTime(credit.remaining)} left of ${formatTime(credit.limit)}`}
+            className={`mb-1 overflow-hidden ${
+              isOpen
+                ? "rounded-md border border-border/50 bg-primary p-3"
+                : "px-2 py-1"
+            }`}
+          >
+            {isOpen && (
+              <div className="mb-2 flex items-baseline justify-between gap-2 text-xs">
+                <span className="truncate font-medium text-foreground">
+                  {formatTime(credit.remaining)} left
+                </span>
+                <span className="shrink-0 tabular-nums text-fg-muted">
+                  {formatTime(credit.used)} / {formatTime(credit.limit)}
+                </span>
+              </div>
+            )}
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full rounded-full transition-[width] duration-300 ${
+                  credit.low ? "bg-danger" : "bg-brand"
+                }`}
+                style={{ width: `${credit.percent}%` }}
+              />
+            </div>
+            {isOpen && usage?.resets_at && (
+              <p className="mt-2 truncate text-[0.7rem] text-fg-subtle">
+                Resets{" "}
+                {new Date(usage.resets_at).toLocaleDateString(undefined, {
+                  month: "short",
+                  day: "numeric",
+                })}
+              </p>
+            )}
+          </div>
+        )}
+
+        <a
+          href={SUPPORT_URL}
+          target="_blank"
+          rel="noreferrer"
+          title="Report an issue"
+          className="flex h-10 items-center overflow-hidden rounded-md border border-border/50 bg-primary text-sm font-medium text-foreground transition-colors hover:bg-muted"
+        >
+          <span
+            className={`flex shrink-0 items-center justify-center ${
+              isOpen ? "w-[42px]" : "w-full"
+            }`}
+          >
+            <IoBugOutline size={17} />
+          </span>
+          {isOpen && (
+            <span className="min-w-0 flex-1 truncate pr-3">
+              Report an issue
+            </span>
+          )}
+        </a>
+
+        <div className="my-1 h-px bg-border" />
+
+        {/* User profile */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              title={user?.name || "Account"}
+              className="group flex h-11 items-center overflow-hidden rounded-md text-left transition-colors hover:bg-muted data-[state=open]:bg-muted cursor-pointer"
+            >
+              <span className="flex w-[42px] shrink-0 items-center justify-center">
+                <span className="flex size-7 items-center justify-center overflow-hidden rounded bg-muted text-foreground">
+                  {isLoading ? (
+                    <UserIcon size={16} />
+                  ) : user?.avatar ? (
+                    <img
+                      src={user.avatar}
+                      alt={user.name || "User"}
+                      className="size-full object-cover"
+                    />
+                  ) : (
+                    <UserIcon size={16} />
+                  )}
+                </span>
+              </span>
+              {isLoading ? (
+                <span className="h-4 w-24 animate-pulse rounded bg-muted" />
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                  {user?.name || "User"}
+                </span>
+              )}
+              <ChevronDown
+                size={16}
+                className="mr-3 shrink-0 text-fg-muted transition-transform duration-200 group-data-[state=open]:rotate-180"
+              />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            side="top"
+            align="start"
+            sideOffset={8}
+            className="w-(--radix-dropdown-menu-trigger-width) min-w-48 rounded-lg border-border bg-background p-1.5 shadow-sm"
+          >
+            <DropdownMenuItem
+              asChild
+              className="h-9 cursor-pointer rounded-md px-2.5"
+            >
+              <Link to="/dashboard/settings" onClick={onNavigate}>
+                <Settings className="h-4 w-4" />
+                <span>Settings</span>
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="h-9 cursor-pointer rounded-md px-2.5 text-danger focus:bg-danger/10 focus:text-danger"
+              onClick={logout}
+            >
+              <LogOut className="h-4 w-4 text-danger" />
+              <span>Logout</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+    </aside>
+  );
+};
+
+export default DashboardSidebar;

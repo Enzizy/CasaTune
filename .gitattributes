@@ -1,0 +1,5 @@
+# Keep LF everywhere: the server, Docker images and scripts run on Linux.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary

@@ -1,0 +1,84 @@
+# CasaTune behind an existing nginx (instead of the bundled Caddy).
+# Replace studio.example.com / live.example.com / files.example.com with your
+# APP_DOMAIN / LIVEKIT_DOMAIN / FILES_DOMAIN, then get one certificate for all three:
+#
+#   mkdir -p /var/www/casatune-acme
+#   certbot certonly --webroot -w /var/www/casatune-acme \
+#     -d studio.example.com -d live.example.com -d files.example.com
+#
+# The certificate lives under the first name (/etc/letsencrypt/live/studio.example.com/).
+
+map $http_upgrade $casatune_connection {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name studio.example.com live.example.com files.example.com;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/casatune-acme; default_type text/plain; }
+    location / { return 308 https://$host$request_uri; }
+}
+
+# The app and API.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name studio.example.com;
+    ssl_certificate /etc/letsencrypt/live/studio.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/studio.example.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    client_max_body_size 100m;
+    location / {
+        proxy_pass http://127.0.0.1:4000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $casatune_connection;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+}
+
+# LiveKit signalling (long-lived WebSockets). Media goes direct over 7881/tcp and UDP.
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name live.example.com;
+    ssl_certificate /etc/letsencrypt/live/studio.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/studio.example.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    location / {
+        proxy_pass http://127.0.0.1:7880;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $casatune_connection;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+}
+
+# Recording uploads and downloads (presigned S3 URLs: the Host header must pass through unchanged).
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name files.example.com;
+    ssl_certificate /etc/letsencrypt/live/studio.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/studio.example.com/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    client_max_body_size 0;
+    proxy_request_buffering off;
+    proxy_buffering off;
+    location / {
+        proxy_pass http://127.0.0.1:9000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+    }
+}

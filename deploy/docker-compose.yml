@@ -1,0 +1,186 @@
+# CasaTune self-hosted stack.
+#
+#   cp deploy/.env.example deploy/.env   # fill it in
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+#
+# Services:
+#   caddy     HTTPS for the three domains   :80, :443. Optional: start with --profile caddy.
+#             If the server already runs nginx, use deploy/nginx.conf.example instead.
+#   casatune  API + web app                 127.0.0.1:4000 (behind caddy or nginx)
+#   livekit   realtime media (WebRTC)       127.0.0.1:7880 signalling; 7881/tcp + 50000-50100/udp media
+#   egress    mixes rooms for livestreams (RTMP) and cloud recordings
+#   postgres  database
+#   redis     LiveKit <-> Egress coordination (CasaTune itself doesn't use it)
+#   storage   S3-compatible storage (SeaweedFS)  127.0.0.1:9000 (behind caddy or nginx)
+
+name: casatune
+
+services:
+  caddy:
+    image: caddy:2
+    profiles: [caddy]
+    restart: unless-stopped
+    depends_on: [casatune, livekit, storage]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      LIVEKIT_DOMAIN: ${LIVEKIT_DOMAIN}
+      FILES_DOMAIN: ${FILES_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+
+  casatune:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PUBLIC_URL: https://${APP_DOMAIN}
+      DATABASE_URL: postgres://casatune:${POSTGRES_PASSWORD}@postgres:5432/casatune
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS}
+      ADMIN_EMAILS: ${ADMIN_EMAILS}
+      CORS_ORIGINS: tauri://localhost,http://tauri.localhost
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-}
+      LIVEKIT_URL: wss://${LIVEKIT_DOMAIN}
+      LIVEKIT_API_URL: http://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      # Our livestream layout page, as Egress's headless browser reaches it.
+      EGRESS_TEMPLATE_URL: http://casatune:4000/stream-layout.html
+      # Storage settings are read once the recording pipeline is ported (docs/ROADMAP.md).
+      S3_ENDPOINT: http://storage:9000
+      S3_PUBLIC_ENDPOINT: https://${FILES_DOMAIN}
+      S3_BUCKET: casatune
+      S3_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY}
+      S3_SECRET_ACCESS_KEY: ${STORAGE_SECRET_KEY}
+    ports:
+      - "127.0.0.1:4000:4000"
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: casatune
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: casatune
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U casatune"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  livekit:
+    image: livekit/livekit-server:latest
+    restart: unless-stopped
+    depends_on: [redis]
+    command: --node-ip ${LIVEKIT_NODE_IP}
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          port_range_start: 50000
+          port_range_end: 50100
+          use_external_ip: false
+        redis:
+          address: redis:6379
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://casatune:4000/api/livekit/webhook
+        room:
+          empty_timeout: 300
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881"
+      - "50000-50100:50000-50100/udp"
+
+  egress:
+    # livekit/egress plus a prebuilt font cache (see egress/Dockerfile).
+    build: ./egress
+    image: casatune-egress
+    restart: unless-stopped
+    depends_on: [redis, livekit]
+    # Egress runs headless Chrome to render the room layout.
+    cap_add: [SYS_ADMIN]
+    # Livestream encoding is CPU-heavy; cap it so other apps on the host stay responsive.
+    cpus: ${EGRESS_CPUS:-2}
+    environment:
+      EGRESS_CONFIG_BODY: |
+        api_key: ${LIVEKIT_API_KEY}
+        api_secret: ${LIVEKIT_API_SECRET}
+        ws_url: ws://livekit:7880
+        redis:
+          address: redis:6379
+        health_port: 8080
+        logging:
+          level: info
+        # Egress refuses jobs whose reserved CPU exceeds what it has. The defaults
+        # (3 cores per livestream) assume a dedicated box; these let one stream
+        # run inside EGRESS_CPUS=2. Raise them back on a bigger, dedicated server.
+        cpu_cost:
+          max_cpu_utilization: 0.9
+          room_composite_cpu_cost: 1.5
+          audio_room_composite_cpu_cost: 0.5
+          web_cpu_cost: 1.5
+          audio_web_cpu_cost: 0.5
+          participant_cpu_cost: 1.0
+          track_composite_cpu_cost: 1.0
+          track_cpu_cost: 0.5
+
+  # S3-compatible object storage (SeaweedFS). MinIO stopped publishing images in 2025.
+  storage:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        printf '{"identities":[{"name":"casatune","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' "$$STORAGE_ACCESS_KEY" "$$STORAGE_SECRET_KEY" > /tmp/s3.json
+        exec weed server -dir=/data -ip.bind=0.0.0.0 -master.volumeSizeLimitMB=1024 -s3 -s3.port=9000 -s3.config=/tmp/s3.json
+    environment:
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY}
+    volumes:
+      - storage:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+
+  # Creates the recordings bucket once.
+  storage-init:
+    image: amazon/aws-cli:latest
+    depends_on: [storage]
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until aws --endpoint-url http://storage:9000 s3api head-bucket --bucket casatune 2>/dev/null           || aws --endpoint-url http://storage:9000 s3 mb s3://casatune; do sleep 3; done
+    environment:
+      AWS_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_SECRET_KEY}
+      AWS_DEFAULT_REGION: us-east-1
+
+volumes:
+  pgdata:
+  storage:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,19 @@
+# Build output
+/target
+node_modules/
+dist/
+apps/desktop/src-tauri/gen/
+
+# Local config and secrets
+.env
+.env.*
+!.env.example
+*.pem
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
