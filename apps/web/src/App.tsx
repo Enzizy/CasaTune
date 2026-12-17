@@ -23,6 +23,11 @@ const DashboardSettingsPage = lazy(
 );
 const ScreenRecorderPage = lazy(() => import("@/pages/ScreenRecorderPage"));
 const SharedRecordingPage = lazy(() => import("@/pages/SharedRecordingPage"));
+const DashboardWebinarsPage = lazy(
+  () => import("@/pages/DashboardWebinarsPage"),
+);
+const DashboardWebinarPage = lazy(() => import("@/pages/DashboardWebinarPage"));
+const WebinarPage = lazy(() => import("@/pages/WebinarPage"));
 const MeetingEndedPage = lazy(() => import("@/pages/MeetingEndedPage"));
 const RoomPage = lazy(() => import("@/pages/RoomPage"));
 const SocketProvider = lazy(() =>
@@ -79,6 +84,19 @@ const App = () => {
         <Route path=":spaceId" element={<DashboardProjectPage />} />
       </Route>
       <Route
+        path="/dashboard/webinar"
+        element={
+          <ProtectedRoute>
+            <DashboardWrapper>
+              <Outlet />
+            </DashboardWrapper>
+          </ProtectedRoute>
+        }
+      >
+        <Route index element={<DashboardWebinarsPage />} />
+        <Route path=":id" element={<DashboardWebinarPage />} />
+      </Route>
+      <Route
         path="/dashboard/settings"
         element={
           <ProtectedRoute>
@@ -100,6 +118,8 @@ const App = () => {
           )
         }
       />
+      {/* Public: where people sign up for a webinar and watch it. */}
+      <Route path="/webinar/:slug" element={<WebinarPage />} />
       <Route path="/meeting-ended" element={<MeetingEndedPage />} />
       {/* Public share link - no ProtectedRoute: the token is the credential.
           Must stay above /:roomId, which would otherwise swallow it. */}

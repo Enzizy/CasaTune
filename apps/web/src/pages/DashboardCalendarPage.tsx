@@ -34,6 +34,7 @@ import {
   type PlannedPost,
 } from "@/hooks/usePosts";
 import { useDeleteSpace, useGetUserSpaces } from "@/hooks/useSpace";
+import { apiErrorMessage } from "@/hooks/useStreaming";
 import {
   useScreenRecordings,
   type ScreenRecording,
@@ -307,7 +308,8 @@ const DashboardCalendarPage = () => {
     }
     // Optimistic: the event disappears right away and comes back on failure.
     deleteSpace.mutate(pendingDelete.id, {
-      onError: () => toast.error("Couldn't delete the session."),
+      onError: (error) =>
+        toast.error(apiErrorMessage(error, "Couldn't delete the session.")),
     });
     setPendingDelete(null);
   };

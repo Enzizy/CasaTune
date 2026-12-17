@@ -157,6 +157,15 @@ impl Mailer {
         }
     }
 
+    /// Emails the account may still send today; `None` when there's no telling
+    /// (SMTP, or Google didn't answer).
+    pub async fn left_today(&self) -> Option<i64> {
+        match self {
+            Self::AppsScript(a) => a.call(json!({ "action": "ping" })).await.ok()?["quota"].as_i64(),
+            Self::Smtp(_) => None,
+        }
+    }
+
     /// A plain email (the in-call "Invite by email"). Replies go to `reply_to`.
     pub async fn send(
         &self,

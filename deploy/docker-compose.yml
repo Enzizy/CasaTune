@@ -70,6 +70,9 @@ services:
       S3_BUCKET: casatune
       S3_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY}
       S3_SECRET_ACCESS_KEY: ${STORAGE_SECRET_KEY}
+      # People who can watch a live webinar at once. Each gets the video from
+      # this server directly, so it's bound by the upload speed.
+      WEBINAR_MAX_VIEWERS: ${WEBINAR_MAX_VIEWERS:-50}
     ports:
       - "127.0.0.1:4000:4000"
 

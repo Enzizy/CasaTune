@@ -5,6 +5,7 @@ import {
   FolderClosed,
   House,
   LogOut,
+  Presentation,
   Settings,
   User as UserIcon,
 } from "lucide-react";
@@ -36,6 +37,7 @@ const navLinks = [
   { icon: House, name: "Home", to: "/dashboard/home" },
   { icon: FolderClosed, name: "Projects", to: "/dashboard/project" },
   { icon: CalendarDays, name: "Calendar", to: "/dashboard/calendar" },
+  { icon: Presentation, name: "Webinars", to: "/dashboard/webinar" },
 ];
 
 interface DashboardSidebarProps {
@@ -92,7 +94,7 @@ const DashboardSidebar = ({ isOpen, onNavigate }: DashboardSidebarProps) => {
 
       <nav className="flex flex-1 flex-col gap-1">
         {navLinks.map(({ icon: Icon, name, to }) => {
-          const isActive = pathname === to;
+          const isActive = pathname === to || pathname.startsWith(`${to}/`);
 
           return (
             <Link

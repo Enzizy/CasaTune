@@ -14,117 +14,19 @@
  * Open /stream-layout.html?demo=1 to see it with fake people. Demo options:
  * layout=speaker|grid|single-speaker, people=1..9, cameraOff=1, screen=1.
  */
-import { StrictMode, useEffect, useRef, useState } from "react";
+import { StrictMode, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  AudioTrack,
-  LiveKitRoom,
-  VideoTrack,
-  isTrackReference,
-  useConnectionState,
-  useRoomContext,
-  useRoomInfo,
-  useSpeakingParticipants,
-  useTracks,
-} from "@livekit/components-react";
-import { ConnectionState, ParticipantKind, RoomEvent, Track } from "livekit-client";
-import { getParticipantAvatar } from "@/lib/participantAvatar";
+import { LiveKitRoom, useConnectionState } from "@livekit/components-react";
+import { ConnectionState } from "livekit-client";
+import { LiveTiles, StreamAudio } from "./RoomStream";
 import { StreamLayout, normalizeLayout, type StreamTile } from "./StreamLayout";
 import "@/styles/globals.css";
 
 const params = new URLSearchParams(window.location.search);
 
-interface LiveOptions {
-  layout?: string;
-  showCameraOff?: boolean;
-}
-
-/** `{"casatune":{"live":{...}}}` from room metadata, or null. */
-const parseLive = (metadata: string | undefined): LiveOptions | null => {
-  if (!metadata) return null;
-  try {
-    const live = (JSON.parse(metadata) as { casatune?: { live?: LiveOptions | null } })
-      .casatune?.live;
-    return live ?? null;
-  } catch {
-    return null;
-  }
-};
-
-/** Identities of people the host put backstage; updates live. */
-const useBackstage = () => {
-  const room = useRoomContext();
-  // Re-render when anyone's attributes change or people come and go. The set
-  // is read fresh on every render: people already in the room when we connect
-  // arrive without a ParticipantConnected event.
-  const [, setVersion] = useState(0);
-  useEffect(() => {
-    const bump = () => setVersion((v) => v + 1);
-    const events = [
-      RoomEvent.Connected,
-      RoomEvent.ParticipantAttributesChanged,
-      RoomEvent.ParticipantConnected,
-      RoomEvent.ParticipantDisconnected,
-    ] as const;
-    events.forEach((e) => room.on(e, bump));
-    return () => {
-      events.forEach((e) => room.off(e, bump));
-    };
-  }, [room]);
-  const hidden = new Set<string>();
-  room.remoteParticipants.forEach((p) => {
-    if (p.attributes.backstage === "true") hidden.add(p.identity);
-  });
-  return hidden;
-};
-
-/** Everyone's sound except people backstage (replaces RoomAudioRenderer). */
-const StreamAudio = () => {
-  const backstage = useBackstage();
-  const tracks = useTracks([Track.Source.Microphone, Track.Source.ScreenShareAudio, Track.Source.Unknown], {
-    onlySubscribed: true,
-  });
-  return (
-    <>
-      {tracks
-        .filter((ref) => ref.publication.kind === Track.Kind.Audio)
-        .filter((ref) => !ref.participant.isLocal && !backstage.has(ref.participant.identity))
-        .map((ref) => (
-          <AudioTrack key={`${ref.participant.identity}:${ref.publication.trackSid}`} trackRef={ref} />
-        ))}
-    </>
-  );
-};
-
-/** Keeps the last person who spoke in focus, so the picture doesn't jump to an empty frame in pauses. */
-const useFocusIdentity = (backstage: Set<string>) => {
-  const speakers = useSpeakingParticipants();
-  const [focus, setFocus] = useState<string | null>(null);
-  const loudest = speakers.find((p) => !p.isLocal && !backstage.has(p.identity))?.identity;
-  useEffect(() => {
-    if (loudest) setFocus(loudest);
-  }, [loudest]);
-  return focus;
-};
-
-const LiveTiles = () => {
+/** Tells Egress to start capturing once we're in the room. */
+const EgressSignal = () => {
   const connection = useConnectionState();
-  const { metadata } = useRoomInfo();
-  const live = parseLive(metadata);
-  const layout = normalizeLayout(live?.layout ?? params.get("layout"));
-  const showCameraOff = live?.showCameraOff ?? false;
-  const backstage = useBackstage();
-  const focus = useFocusIdentity(backstage);
-
-  const tracks = useTracks(
-    [
-      { source: Track.Source.Camera, withPlaceholder: true },
-      { source: Track.Source.ScreenShare, withPlaceholder: false },
-    ],
-    { onlySubscribed: false },
-  );
-
-  // Tell Egress to start capturing once we're in the room.
   const started = useRef(false);
   useEffect(() => {
     if (connection === ConnectionState.Connected && !started.current) {
@@ -132,44 +34,7 @@ const LiveTiles = () => {
       console.log("START_RECORDING");
     }
   }, [connection]);
-
-  const tiles: StreamTile[] = [];
-  for (const ref of tracks) {
-    const p = ref.participant;
-    // Skip ourselves (the recorder) and other egress/agent bots.
-    if (p.isLocal || p.kind === ParticipantKind.EGRESS || p.kind === ParticipantKind.AGENT) {
-      continue;
-    }
-    if (backstage.has(p.identity)) continue;
-    const base = {
-      identity: p.identity,
-      name: p.name || p.identity,
-      avatar: getParticipantAvatar(p),
-      speaking: p.isSpeaking,
-      micMuted: !p.isMicrophoneEnabled,
-    };
-    const showing = isTrackReference(ref) && !ref.publication.isMuted;
-    if (ref.source === Track.Source.ScreenShare) {
-      if (!showing) continue;
-      tiles.push({
-        ...base,
-        id: `${p.identity}:screen`,
-        kind: "screen",
-        video: <VideoTrack trackRef={ref} className="h-full w-full object-contain" />,
-      });
-    } else if (showing) {
-      tiles.push({
-        ...base,
-        id: `${p.identity}:camera`,
-        kind: "camera",
-        video: <VideoTrack trackRef={ref} className="h-full w-full object-cover" />,
-      });
-    } else if (showCameraOff) {
-      tiles.push({ ...base, id: `${p.identity}:camera`, kind: "avatar" });
-    }
-  }
-
-  return <StreamLayout tiles={tiles} layout={layout} focusIdentity={focus} />;
+  return null;
 };
 
 const LiveStream = ({ url, token }: { url: string; token: string }) => (
@@ -182,7 +47,8 @@ const LiveStream = ({ url, token }: { url: string; token: string }) => (
     onDisconnected={() => console.log("END_RECORDING")}
   >
     <StreamAudio />
-    <LiveTiles />
+    <EgressSignal />
+    <LiveTiles layout={params.get("layout")} />
   </LiveKitRoom>
 );
 

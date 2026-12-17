@@ -57,6 +57,8 @@ lights up as soon as its endpoints land.
 - [x] Scheduling: sessions for later show on the Calendar with a copy-link button and start when someone joins. With email set up, invitees get a calendar invite and "Invite by email" appears in the call; without it those fields stay hidden. Email goes through a Google Apps Script (`deploy/apps-script`: real Google Calendar events, cancelled when the session is deleted) or SMTP (an .ics attached)
 - [x] Planned social posts on the Calendar: the + on a date (or New) offers Session or Social post. A post has platforms, a time and a caption; with email set up its owner gets a reminder when it's due, then marks it as posted (`posts.rs`). CasaTune doesn't publish.
 - [ ] Publish posts automatically (YouTube, Facebook): needs Google and Meta developer apps and a finished video to upload
+- [x] Webinars (`webinars.rs`): a public sign-up page, then watching on the same page. A live one is made in a normal studio session; viewers join its LiveKit room hidden and receive-only (50 at once, `WEBINAR_MAX_VIEWERS`). On-demand ones and replays play an uploaded video or a finished recording. Sign-ups get their link, a reminder and any changes by email, and the host can download the list.
+- [ ] Webinar audience chat and Q&A
 - [x] Profile and recording preferences: name, profile picture, recording quality (`/settings/*`)
 - [x] Co-hosts must be signed in with a company account (host actions need one), so a guest can't be made co-host
 - [ ] Remove remaining Openside-era UI that doesn't apply: plan/usage widgets and the onboarding survey (the plan and self-host settings pages are already gone)

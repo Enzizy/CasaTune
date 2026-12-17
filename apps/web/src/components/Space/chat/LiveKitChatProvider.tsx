@@ -142,8 +142,15 @@ export const LiveKitChatProvider = ({ children }: { children: ReactNode }) => {
     setSendError(null);
 
     try {
+      // Addressed to the people in the studio: webinar viewers are in the room
+      // too, hidden, and an unaddressed message would reach their browsers.
+      const people = [...room.remoteParticipants.keys()];
       const streamInfo = await room.localParticipant.sendText(trimmedMessage, {
         topic: CHAT_TOPIC,
+        // Alone, send it to just ourselves: an empty list means everyone.
+        destinationIdentities: people.length
+          ? people
+          : [room.localParticipant.identity],
         attributes: {
           senderName: localSenderName,
           ...(localSenderAvatar ? { senderAvatar: localSenderAvatar } : {}),
@@ -168,7 +175,7 @@ export const LiveKitChatProvider = ({ children }: { children: ReactNode }) => {
       );
       throw error;
     }
-  }, [localSenderId, localSenderName, localSenderAvatar, room.localParticipant]);
+  }, [localSenderId, localSenderName, localSenderAvatar, room]);
 
   const value = useMemo(
     () => ({

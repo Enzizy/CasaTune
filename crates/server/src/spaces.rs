@@ -273,7 +273,7 @@ struct ScheduleBody {
 
 const MAX_INVITEES: usize = 50;
 
-fn looks_like_email(s: &str) -> bool {
+pub fn looks_like_email(s: &str) -> bool {
     let Some((local, domain)) = s.split_once('@') else {
         return false;
     };
@@ -284,6 +284,43 @@ fn looks_like_email(s: &str) -> bool {
         && !s
             .chars()
             .any(|c| c.is_whitespace() || c == ',' || c == ';' || c == '<' || c == '>')
+}
+
+/// A session that starts when the first person joins.
+pub async fn insert_scheduled(
+    st: &AppState,
+    host_id: &str,
+    title: &str,
+    description: Option<&str>,
+    scheduled_for: DateTime<Utc>,
+    invitees: &[String],
+) -> ApiResult<Space> {
+    for _ in 0..5 {
+        let id = new_id();
+        let space = sqlx::query_as::<_, Space>(sqlf!(
+            "INSERT INTO spaces (id, host_id, title, description, join_code, livekit_room_name,
+                                 status, scheduled_for, invitees)
+             VALUES ($1, $2, $3, $4, $5, $6, 'SCHEDULED', $7, $8)
+             ON CONFLICT (join_code) DO NOTHING
+             RETURNING {SPACE_COLS}"
+        ))
+        .bind(&id)
+        .bind(host_id)
+        .bind(title)
+        .bind(description)
+        .bind(generate_join_code())
+        .bind(LiveKit::room_name(&id))
+        .bind(scheduled_for)
+        .bind(invitees)
+        .fetch_optional(&st.db)
+        .await?;
+        if let Some(space) = space {
+            return Ok(space);
+        }
+    }
+    Err(ApiError::Conflict(
+        "Couldn't allocate a join code, please retry.".into(),
+    ))
 }
 
 /// A session for later: it shows on the calendar, invitees get an email with a
@@ -324,32 +361,15 @@ async fn schedule(
         )));
     }
 
-    let mut space = None;
-    for _ in 0..5 {
-        let id = new_id();
-        space = sqlx::query_as::<_, Space>(sqlf!(
-            "INSERT INTO spaces (id, host_id, title, description, join_code, livekit_room_name,
-                                 status, scheduled_for, invitees)
-             VALUES ($1, $2, $3, $4, $5, $6, 'SCHEDULED', $7, $8)
-             ON CONFLICT (join_code) DO NOTHING
-             RETURNING {SPACE_COLS}"
-        ))
-        .bind(&id)
-        .bind(&user.id)
-        .bind(&title)
-        .bind(&description)
-        .bind(generate_join_code())
-        .bind(LiveKit::room_name(&id))
-        .bind(body.scheduled_for)
-        .bind(&invitees)
-        .fetch_optional(&st.db)
-        .await?;
-        if space.is_some() {
-            break;
-        }
-    }
-    let space = space
-        .ok_or_else(|| ApiError::Conflict("Couldn't allocate a join code, please retry.".into()))?;
+    let space = insert_scheduled(
+        &st,
+        &user.id,
+        &title,
+        description.as_deref(),
+        body.scheduled_for,
+        &invitees,
+    )
+    .await?;
 
     // Send in the background: the host shouldn't wait on the mail server.
     let emailed = st.mailer.is_some() && !invitees.is_empty();
@@ -630,6 +650,11 @@ async fn delete_space(
             "Only the host can delete a space.".into(),
         ));
     }
+    if crate::webinars::needs_space(&st, &space_id).await? {
+        return Err(ApiError::Conflict(
+            "This session belongs to a webinar. Delete the webinar instead.".into(),
+        ));
+    }
     let calendar_event_id: Option<String> =
         sqlx::query_scalar("SELECT calendar_event_id FROM spaces WHERE id = $1")
             .bind(&space_id)
@@ -679,7 +704,8 @@ async fn end(
 ) -> ApiResult<Json<Value>> {
     let space = load_space(&st, &space_id).await?;
     ensure_can_manage(&st, &space, &user).await?;
-    // A livestream can't outlive its room.
+    // Neither a webinar nor a livestream can outlive its room.
+    crate::webinars::end_for_space(&st, &space_id).await?;
     crate::streams::stop_active_stream(&st, &space_id).await?;
     // So does a take: everyone's recorder stops and uploads what it has.
     crate::recordings::stop_active_for_space(&st, &space_id).await?;
@@ -696,6 +722,7 @@ async fn end(
         .bind(&space_id)
         .execute(&st.db)
         .await?;
+    crate::webinars::renew_session(&st, &space_id).await?;
     Ok(ok(space, "Space ended"))
 }
 

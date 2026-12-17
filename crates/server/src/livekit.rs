@@ -109,6 +109,49 @@ impl LiveKit {
         })
     }
 
+    /// Token for someone watching a webinar: sees and hears the room, can't
+    /// send anything, and isn't shown to the people in it. Short, because it
+    /// only has to last until they connect.
+    pub fn viewer_token(&self, room: &str, identity: &str, name: &str) -> Result<JoinToken> {
+        let ttl = Duration::from_secs(120);
+        let token = AccessToken::with_api_key(&self.cfg.api_key, &self.cfg.api_secret)
+            .with_identity(identity)
+            .with_name(name)
+            .with_ttl(ttl)
+            .with_grants(VideoGrants {
+                room: room.to_string(),
+                room_join: true,
+                hidden: true,
+                can_publish: Some(false),
+                can_publish_data: Some(false),
+                can_update_own_metadata: Some(false),
+                can_subscribe: Some(true),
+                ..Default::default()
+            })
+            .to_jwt()
+            .context("signing LiveKit viewer token")?;
+        Ok(JoinToken {
+            url: self.cfg.public_url.clone(),
+            room: room.to_string(),
+            token,
+            expires_at: chrono::Utc::now() + ttl,
+        })
+    }
+
+    /// Everyone watching a webinar, out.
+    pub async fn remove_viewers(&self, room: &str) {
+        match self.rooms.list_participants(room).await {
+            Ok(people) => {
+                for p in people {
+                    if p.identity.starts_with(crate::webinars::VIEWER_PREFIX) {
+                        self.remove(room, &p.identity).await;
+                    }
+                }
+            }
+            Err(e) => tracing::debug!(error = ?e, room, "list_participants failed"),
+        }
+    }
+
     /// Mixes the room and pushes it to every URL. The picture comes from our
     /// stream layout page when EGRESS_TEMPLATE_URL is set, else LiveKit's.
     /// RTMP platforms need AAC audio and a 2-second keyframe interval.

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Command } from "cmdk";
 import { useNavigate } from "react-router-dom";
-import { CalendarDays, FolderOpen, Home, Search, Settings } from "lucide-react";
+import { CalendarDays, FolderOpen, Home, Presentation, Search, Settings } from "lucide-react";
 import { BsFillRecordCircleFill } from "react-icons/bs";
 import { FiMonitor } from "react-icons/fi";
 import { MdOutlineVideoLabel } from "react-icons/md";
@@ -114,6 +114,12 @@ const CommandMenu = () => {
         icon: <CalendarDays size={15} />,
         keywords: ["upcoming", "sessions"],
         onSelect: () => run(() => navigate("/dashboard/calendar")),
+      },
+      {
+        label: "Webinars",
+        icon: <Presentation size={15} />,
+        keywords: ["sign up", "audience", "replay"],
+        onSelect: () => run(() => navigate("/dashboard/webinar")),
       },
       {
         label: "Settings",

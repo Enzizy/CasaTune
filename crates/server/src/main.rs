@@ -24,6 +24,7 @@ mod state;
 mod storage;
 mod streams;
 mod users;
+mod webinars;
 mod worker;
 
 use std::sync::Arc;
@@ -100,6 +101,7 @@ async fn main() -> anyhow::Result<()> {
     realtime.attach(state.clone());
     worker::spawn(state.clone());
     posts::spawn_reminders(state.clone());
+    webinars::spawn(state.clone());
 
     let app = router(state).layer(socket_layer);
     let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -124,6 +126,7 @@ fn router(state: AppState) -> Router {
         .nest("/recording", recordings::routes())
         .nest("/output", outputs::routes())
         .nest("/post", posts::routes())
+        .nest("/webinar", webinars::routes())
         .nest("/usage", misc::usage_routes())
         .nest("/settings", settings::routes())
         .route("/search", get(spaces::search))

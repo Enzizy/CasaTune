@@ -154,10 +154,13 @@ export const StreamLayout = ({
   tiles,
   layout,
   focusIdentity,
+  empty = <AudioOnly />,
 }: {
   tiles: StreamTile[];
   layout: StreamLayoutName;
   focusIdentity: string | null;
+  /** Shown when there's nobody to show. */
+  empty?: ReactNode;
 }) => {
   const { main, strip, grid } = arrange(tiles, layout, focusIdentity);
 
@@ -165,7 +168,7 @@ export const StreamLayout = ({
     <div className="dark fixed inset-0 overflow-hidden bg-[#0a0a0b] p-[1.6vh] font-sans">
       {grid ? (
         grid.length === 0 ? (
-          <AudioOnly />
+          empty
         ) : (
           <div
             className="grid h-full w-full gap-[1.6vh]"
@@ -180,7 +183,7 @@ export const StreamLayout = ({
           </div>
         )
       ) : !main ? (
-        <AudioOnly />
+        empty
       ) : (
         <div className="flex h-full w-full flex-col gap-[1.6vh]">
           <Tile tile={main} className="min-h-0 flex-1" />

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useState } from "react";
 
+import WebinarPanel from "@/components/Space/livestream/WebinarPanel";
 import PlatformIcon from "@/components/streaming/PlatformIcon";
 import { useNow } from "@/hooks/useNow";
 import {
@@ -620,6 +621,7 @@ const StreamSidebar: React.FC<StreamSidebarProps> = ({ onClose, spaceId, isHost 
       </div>
 
       <div className="scrollbar-thin -mr-1 mt-5 flex flex-1 flex-col overflow-y-auto pr-1">
+        {canManage && spaceId && <WebinarPanel spaceId={spaceId} />}
         {!canManage || !spaceId ? (
           <ViewerPanel />
         ) : isLoading ? (

@@ -99,6 +99,11 @@ pub async fn livekit_webhook(
     if let Some(info) = &event.egress_info {
         streams::on_egress_update(&st, info).await?;
     }
+    if event.event == "participant_joined"
+        && let (Some(room), Some(p)) = (&event.room, &event.participant)
+    {
+        crate::webinars::on_joined(&st, &room.name, &p.identity).await?;
+    }
     // TODO(recordings): participant_joined/left, room_finished → port of
     // livekit-webhook-service (connection state, abandoned-take recovery).
     Ok(StatusCode::OK)

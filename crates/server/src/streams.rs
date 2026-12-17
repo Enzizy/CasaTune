@@ -290,6 +290,24 @@ fn live_meta(started_at: DateTime<Utc>, layout: &str, show_camera_off: bool) -> 
     json!({ "startedAt": started_at, "layout": layout, "showCameraOff": show_camera_off })
 }
 
+/// Tells everyone in the room whether it's on air: as a livestream, as a
+/// webinar, or not at all.
+pub async fn refresh_live_metadata(st: &AppState, space_id: &str) -> ApiResult<()> {
+    let Some(lk) = st.livekit.as_deref() else {
+        return Ok(());
+    };
+    let live = match active_stream(st, space_id).await? {
+        Some(s) => Some(live_meta(s.started_at, &s.layout, s.show_camera_off)),
+        // Webinar viewers see people with their camera off as a picture and
+        // name, or an audio-only talk would be a blank screen.
+        None => crate::webinars::on_air(st, space_id)
+            .await?
+            .map(|(at, layout)| live_meta(at, &layout, true)),
+    };
+    lk.set_live_metadata(&LiveKit::room_name(space_id), live).await;
+    Ok(())
+}
+
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 struct TargetView {
@@ -370,7 +388,7 @@ async fn resolve_destinations(
         .collect()
 }
 
-fn valid_layout(layout: &str) -> bool {
+pub fn valid_layout(layout: &str) -> bool {
     // LiveKit's built-in composite templates.
     matches!(layout, "speaker" | "speaker-light" | "speaker-dark" | "grid" | "grid-light" | "grid-dark" | "single-speaker")
 }
@@ -458,12 +476,12 @@ async fn start(
         }
         Err(e) => {
             tracing::error!(error = ?e, space_id, "failed to start livestream");
-            lk.set_live_metadata(&room, None).await;
             sqlx::query("UPDATE live_streams SET status = 'FAILED', error = $2, ended_at = now() WHERE id = $1")
                 .bind(&stream_id)
                 .bind(e.to_string())
                 .execute(&st.db)
                 .await?;
+            refresh_live_metadata(&st, &space_id).await?;
             return Err(ApiError::Unavailable(
                 "Couldn't start the stream. Check that LiveKit Egress is running.".into(),
             ));
@@ -481,19 +499,18 @@ pub async fn stop_active_stream(st: &AppState, space_id: &str) -> ApiResult<bool
     let Some(s) = active_stream(st, space_id).await? else {
         return Ok(false);
     };
-    if let Some(lk) = st.livekit.as_deref() {
-        if let Some(egress_id) = &s.egress_id
-            && let Err(e) = lk.stop_egress(egress_id).await
-        {
-            // Already gone on LiveKit's side is fine; we still close our record.
-            tracing::warn!(error = ?e, egress_id, "stop_egress failed");
-        }
-        lk.set_live_metadata(&LiveKit::room_name(space_id), None).await;
+    if let Some(lk) = st.livekit.as_deref()
+        && let Some(egress_id) = &s.egress_id
+        && let Err(e) = lk.stop_egress(egress_id).await
+    {
+        // Already gone on LiveKit's side is fine; we still close our record.
+        tracing::warn!(error = ?e, egress_id, "stop_egress failed");
     }
     sqlx::query("UPDATE live_streams SET status = 'ENDED', ended_at = now() WHERE id = $1")
         .bind(&s.id)
         .execute(&st.db)
         .await?;
+    refresh_live_metadata(st, space_id).await?;
     Ok(true)
 }
 
@@ -803,8 +820,8 @@ pub async fn on_egress_update(st: &AppState, info: &livekit_protocol::EgressInfo
         }
     }
 
-    if ended && let Some(lk) = st.livekit.as_deref() {
-        lk.set_live_metadata(&info.room_name, None).await;
+    if ended && let Some(space_id) = info.room_name.strip_prefix("space:") {
+        refresh_live_metadata(st, space_id).await?;
     }
     Ok(())
 }
