@@ -1,32 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlignLeft, Loader2, Users, X } from "lucide-react";
 import { useScheduleSpace } from "@/hooks/useSpace";
+import { defaultStartOn } from "@/lib/scheduleTime";
 import { useSession } from "@/lib/session";
 import { toast } from "@/lib/toast";
 import MeetingDateTimePicker from "./MeetingDateTimePicker";
+import ModalShell from "./ModalShell";
 
 interface ScheduleModalProps {
   open: boolean;
   onClose: () => void;
+  /** Day picked on the calendar; without it the form starts at the next half-hour. */
+  day?: Date;
 }
 
 const DEFAULT_DURATION_MINUTES = 60;
 
-const CLOSE_ANIMATION_MS = 150;
-
-// Default the start to the next round half-hour.
-const defaultStart = (): Date => {
-  const date = new Date();
-  date.setMinutes(date.getMinutes() + 30 - (date.getMinutes() % 30), 0, 0);
-  return date;
-};
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
+const ScheduleModal = ({ open, onClose, day }: ScheduleModalProps) => {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [startAt, setStartAt] = useState<Date>(defaultStart);
+  const [startAt, setStartAt] = useState<Date>(() => defaultStartOn(day));
   const [durationMinutes, setDurationMinutes] = useState(
     DEFAULT_DURATION_MINUTES,
   );
@@ -43,42 +38,17 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
     }
   }, [open]);
 
-  // Closing plays the scale-down first, then tells the parent to unmount.
-  const [isClosing, setIsClosing] = useState(false);
-  const requestClose = useCallback(() => setIsClosing(true), []);
-  const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  });
-  useEffect(() => {
-    if (!isClosing) return;
-    const timer = window.setTimeout(() => {
-      setIsClosing(false);
-      onCloseRef.current();
-    }, CLOSE_ANIMATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [isClosing]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") requestClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, requestClose]);
-
   // Reset the form whenever the modal is reopened.
   useEffect(() => {
     if (open) {
       setTitle("");
       setDescription("");
-      setStartAt(defaultStart());
+      setStartAt(defaultStartOn(day));
       setDurationMinutes(DEFAULT_DURATION_MINUTES);
       setInviteeInput("");
       setInvitees([]);
     }
-  }, [open]);
+  }, [open, day]);
 
   if (!open) return null;
 
@@ -103,7 +73,7 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
     setInvitees((current) => current.filter((e) => e !== email));
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (close: () => void) => {
     if (Number.isNaN(startAt.getTime())) {
       return;
     }
@@ -137,46 +107,16 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
             : `Scheduled. Invites sent to ${finalInvitees.length} people`
           : "Scheduled. Copy its link from the Calendar to invite people.",
       );
-      requestClose();
+      close();
     } catch {
       // Keep the modal open so the user can correct the details and retry.
     }
   };
 
   return (
-    <>
-      <button
-        type="button"
-        aria-label="Close schedule recording dialog"
-        onClick={requestClose}
-        className={`fixed inset-0 z-[100] cursor-default bg-background/60 backdrop-blur-sm duration-150 ${
-          isClosing ? "animate-out fade-out-0" : "animate-in fade-in-0"
-        }`}
-        style={isClosing ? { animationFillMode: "forwards" } : undefined}
-      />
-      <div className="fixed left-1/2 top-1/2 z-[110] w-[min(520px,calc(100%-1.5rem))] -translate-x-1/2 -translate-y-1/2">
-        <div
-          className={`rounded-2xl border border-border/50 bg-[#f9f9fb] dark:bg-[#0f0f11] duration-150 ${
-            isClosing
-              ? "animate-out fade-out-0 zoom-out-95"
-              : "animate-in fade-in-0 zoom-in-95"
-          }`}
-          style={isClosing ? { animationFillMode: "forwards" } : undefined}
-        >
-          <div className="flex items-center justify-between gap-3 px-5 pt-4">
-            <span className="text-xs font-medium text-fg-subtle">
-              Schedule a recording
-            </span>
-            <button
-              type="button"
-              onClick={requestClose}
-              aria-label="Close"
-              className="flex size-7 items-center justify-center rounded-full bg-muted text-fg-muted transition-colors hover:text-foreground cursor-pointer"
-            >
-              <X size={14} />
-            </button>
-          </div>
-
+    <ModalShell label="Schedule a recording" onClose={onClose}>
+      {(close) => (
+        <>
           {/* The title field doubles as the heading */}
           <div className="px-5 pt-3">
             <input
@@ -260,14 +200,14 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
           <div className="flex items-center justify-end gap-2 px-5 pb-5">
             <button
               type="button"
-              onClick={requestClose}
+              onClick={close}
               className="h-9 rounded-lg bg-muted px-3.5 text-sm font-medium text-foreground transition-opacity hover:opacity-80 cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={handleSubmit}
+              onClick={() => void handleSubmit(close)}
               disabled={isPending || !canSubmit}
               aria-label={isPending ? "Scheduling" : undefined}
               // Fixed width so swapping the label for the spinner doesn't
@@ -283,9 +223,9 @@ const ScheduleModal = ({ open, onClose }: ScheduleModalProps) => {
               )}
             </button>
           </div>
-        </div>
-      </div>
-    </>
+        </>
+      )}
+    </ModalShell>
   );
 };
 

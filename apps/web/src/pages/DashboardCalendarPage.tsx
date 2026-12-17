@@ -6,8 +6,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
   Link2,
   Mail,
+  Megaphone,
   Monitor,
   Plus,
   Trash2,
@@ -22,7 +24,15 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/shared/ui/dropdown-menu";
+import AddMenu, { type AddKind } from "@/components/Dashboard/AddMenu";
+import PostModal from "@/components/Dashboard/PostModal";
 import ScheduleModal from "@/components/Dashboard/ScheduleModal";
+import {
+  POST_PLATFORMS,
+  useDeletePost,
+  usePosts,
+  type PlannedPost,
+} from "@/hooks/usePosts";
 import { useDeleteSpace, useGetUserSpaces } from "@/hooks/useSpace";
 import {
   useScreenRecordings,
@@ -40,14 +50,17 @@ const CALENDAR_VIEWS: CalendarView[] = ["week", "month", "list"];
 
 interface CalendarEvent {
   id: string;
-  /** A space session (meeting recording) or a solo screen recording. */
-  source: "space" | "screen";
+  /** A space session (meeting recording), a solo screen recording, or a
+   *  planned social post. */
+  source: "space" | "screen" | "post";
   title: string;
   joinCode: string;
   status: string;
   hostId: string;
   /** Host's name when someone else scheduled this and invited you. */
   invitedBy?: string;
+  /** Set when source is "post". */
+  post?: PlannedPost;
   date: Date;
 }
 
@@ -137,14 +150,40 @@ const screenEvent = (rec: ScreenRecording): CalendarEvent | null => {
   };
 };
 
+const postEvent = (post: PlannedPost): CalendarEvent => ({
+  id: post.id,
+  source: "post",
+  title: post.title,
+  joinCode: "",
+  status: post.postedAt ? "POSTED" : "PLANNED",
+  hostId: "",
+  post,
+  date: new Date(post.postAt),
+});
+
+const platformNames = (post: PlannedPost) =>
+  post.platforms.map((p) => POST_PLATFORMS[p] ?? p).join(", ");
+
 const eventKey = (event: CalendarEvent) => `${event.source}-${event.id}`;
 
 const statusStyles = () => "border-border/50 bg-primary text-foreground";
 
-type EventKind = "upcoming" | "missed" | "invited" | "recorded" | "screen";
+type EventKind =
+  | "upcoming"
+  | "missed"
+  | "invited"
+  | "recorded"
+  | "screen"
+  | "postPlanned"
+  | "postDue"
+  | "posted";
 
 const eventKind = (event: CalendarEvent): EventKind => {
   if (event.source === "screen") return "screen";
+  if (event.source === "post") {
+    if (event.post?.postedAt) return "posted";
+    return event.date.getTime() < Date.now() ? "postDue" : "postPlanned";
+  }
   if (event.status !== "SCHEDULED") return "recorded";
   // Scheduled but its time already passed without the host starting it.
   if (event.date.getTime() < Date.now()) return "missed";
@@ -162,6 +201,12 @@ const EventIcon = ({ kind, size = 12 }: { kind: EventKind; size?: number }) =>
     <Mail size={size} className="shrink-0 text-brand dark:text-blue-300" />
   ) : kind === "screen" ? (
     <Monitor size={size} className="shrink-0 opacity-70" />
+  ) : kind === "postPlanned" ? (
+    <Megaphone size={size} className="shrink-0 text-brand dark:text-blue-300" />
+  ) : kind === "postDue" ? (
+    <Megaphone size={size} className="shrink-0 text-danger" />
+  ) : kind === "posted" ? (
+    <CircleCheck size={size} className="shrink-0 text-fg-subtle" />
   ) : (
     <RiMovie2Line size={size + 1} className="shrink-0 opacity-70" />
   );
@@ -183,6 +228,8 @@ const EventPill = ({
       title={`${formatTime(event.date)} - ${event.title}${
         event.source === "screen"
           ? " (screen recording)"
+          : event.post
+            ? ` (${event.post.postedAt ? "posted" : "post"}: ${platformNames(event.post)})`
           : event.invitedBy
             ? ` (invited by ${event.invitedBy})`
             : ""
@@ -200,7 +247,7 @@ const EventPill = ({
         type="button"
         onClick={onDelete}
         aria-label={`Delete ${event.title}`}
-        title="Delete session"
+        title="Delete"
         className="absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md bg-primary text-fg-subtle opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 cursor-pointer"
       >
         <Trash2 size={13} />
@@ -222,26 +269,42 @@ const DashboardCalendarPage = () => {
   const navigate = useNavigate();
   const [focusDate, setFocusDate] = useState(() => new Date());
   const [view, setView] = useState<CalendarView>("month");
-  const [isScheduleOpen, setIsScheduleOpen] = useState(false);
+  // The dialog that's open. `day` is set when a date's + was used, `post` when
+  // an existing post was clicked.
+  const [dialog, setDialog] = useState<{
+    kind: AddKind;
+    day?: Date;
+    post?: PlannedPost;
+  } | null>(null);
   const { data: spaces = [], isLoading: areSpacesLoading } =
     useGetUserSpaces("all");
   const { data: screenRecordings = [], isLoading: areScreenLoading } =
     useScreenRecordings();
-  const isLoading = areSpacesLoading || areScreenLoading;
+  const { data: posts = [], isLoading: arePostsLoading } = usePosts();
+  const isLoading = areSpacesLoading || areScreenLoading || arePostsLoading;
   const { data: user } = useGetMe();
   const deleteSpace = useDeleteSpace();
+  const deletePost = useDeletePost();
   const [pendingDelete, setPendingDelete] = useState<CalendarEvent | null>(
     null
   );
   const deleteDialog = usePresence(pendingDelete);
-  // Only the host can delete, and only sessions that haven't happened yet.
+  // Your own posts, and sessions you host that haven't happened yet.
   const deleteHandler = (event: CalendarEvent) =>
-    event.status === "SCHEDULED" && !!user && event.hostId === user.id
+    event.source === "post" ||
+    (event.status === "SCHEDULED" && !!user && event.hostId === user.id)
       ? () => setPendingDelete(event)
       : undefined;
 
   const confirmDelete = () => {
     if (!pendingDelete) return;
+    if (pendingDelete.source === "post") {
+      deletePost.mutate(pendingDelete.id, {
+        onError: () => toast.error("Couldn't delete the post."),
+      });
+      setPendingDelete(null);
+      return;
+    }
     // Optimistic: the event disappears right away and comes back on failure.
     deleteSpace.mutate(pendingDelete.id, {
       onError: () => toast.error("Couldn't delete the session."),
@@ -256,6 +319,7 @@ const DashboardCalendarPage = () => {
     const events = [
       ...spaces.filter(isRecordingSession).map(spaceEvent),
       ...screenRecordings.map(screenEvent),
+      ...posts.map(postEvent),
     ].filter((e): e is CalendarEvent => e !== null);
     for (const event of events) {
       const key = dayKey(event.date);
@@ -268,12 +332,14 @@ const DashboardCalendarPage = () => {
       list.sort((a, b) => a.date.getTime() - b.date.getTime());
     }
     return map;
-  }, [spaces, screenRecordings]);
+  }, [spaces, screenRecordings, posts]);
 
   const openEvent = (event: CalendarEvent) => {
     // A still-scheduled session opens the space/join link so the host can start
     // it; everything else is a recording and opens its project.
-    if (event.source === "screen") {
+    if (event.source === "post") {
+      setDialog({ kind: "post", post: event.post });
+    } else if (event.source === "screen") {
       navigate(`/dashboard/project/screen/${event.id}`);
     } else if (event.status === "SCHEDULED") {
       navigate(`/${event.joinCode}`);
@@ -285,6 +351,7 @@ const DashboardCalendarPage = () => {
   const renderRow = (event: CalendarEvent) => {
     const onDelete = deleteHandler(event);
     const isScreen = event.source === "screen";
+    const kind = eventKind(event);
     const isScheduled = !isScreen && event.status === "SCHEDULED";
     // Scheduled but its time already passed without the host starting it.
     const isMissed = isScheduled && event.date.getTime() < Date.now();
@@ -308,9 +375,9 @@ const DashboardCalendarPage = () => {
           <span className="flex size-10 shrink-0 flex-col items-center justify-center rounded-lg border border-border/50 bg-muted leading-none">
             <span
               className={`translate-y-0.5 text-[0.6rem] font-semibold uppercase tracking-wide ${
-                isInvited
+                isInvited || kind === "postPlanned"
                   ? "text-brand dark:text-blue-300"
-                  : isUpcoming
+                  : isUpcoming || kind === "postDue"
                     ? "text-red-500"
                     : "text-fg-subtle"
               }`}
@@ -331,6 +398,8 @@ const DashboardCalendarPage = () => {
                 {time}
                 {isScreen
                   ? " · Screen recording"
+                  : event.post
+                  ? ` · ${platformNames(event.post)}`
                   : event.invitedBy
                     ? ` · Invited by ${event.invitedBy}`
                     : !isScheduled && " · Space recording"}
@@ -339,14 +408,20 @@ const DashboardCalendarPage = () => {
           </span>
           <span
             className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium ${
-              isInvited
+              isInvited || kind === "postPlanned"
                 ? "bg-brand/15 text-brand dark:text-blue-300"
-                : isUpcoming
+                : isUpcoming || kind === "postDue"
                   ? "bg-danger/10 text-danger"
                   : "bg-muted text-fg-muted"
             }`}
           >
-            {isMissed
+            {kind === "postPlanned"
+              ? "Post"
+              : kind === "postDue"
+              ? "Not posted"
+              : kind === "posted"
+              ? "Posted"
+              : isMissed
               ? "Missed"
               : isInvited
                 ? "Invited"
@@ -380,7 +455,7 @@ const DashboardCalendarPage = () => {
             type="button"
             onClick={onDelete}
             aria-label={`Delete ${event.title}`}
-            title="Delete session"
+            title="Delete"
             className="flex size-8 shrink-0 items-center justify-center rounded-md text-fg-subtle opacity-0 transition-all hover:bg-danger/10 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 cursor-pointer max-md:opacity-100"
           >
             <Trash2 size={15} />
@@ -442,14 +517,20 @@ const DashboardCalendarPage = () => {
   // The list view shows two stacked sections: scheduled sessions under
   // "Upcoming", then everything that has actually recorded under "Recordings",
   // grouped by the month it happened in. Months with no recordings are skipped.
-  const { upcomingEvents, missedEvents, pastMonths } = useMemo(() => {
+  const { upcomingEvents, missedEvents, postedEvents, pastMonths } = useMemo(() => {
     // Still-scheduled sessions: upcoming if their time hasn't come yet,
     // missed if it passed without the host ever starting them.
     const now = Date.now();
-    const scheduled = spaces
-      .filter((space) => space.status === "SCHEDULED")
-      .map(spaceEvent)
-      .filter((e): e is CalendarEvent => e !== null);
+    const scheduled = [
+      ...spaces
+        .filter((space) => space.status === "SCHEDULED")
+        .map(spaceEvent),
+      ...posts.filter((post) => !post.postedAt).map(postEvent),
+    ].filter((e): e is CalendarEvent => e !== null);
+    const posted = posts
+      .filter((post) => post.postedAt)
+      .map(postEvent)
+      .sort((a, b) => b.date.getTime() - a.date.getTime());
     const upcoming = scheduled
       .filter((event) => event.date.getTime() >= now)
       .sort((a, b) => a.date.getTime() - b.date.getTime());
@@ -488,9 +569,10 @@ const DashboardCalendarPage = () => {
     return {
       upcomingEvents: upcoming,
       missedEvents: missed,
+      postedEvents: posted,
       pastMonths: months,
     };
-  }, [spaces, screenRecordings]);
+  }, [spaces, screenRecordings, posts]);
 
   return (
     <>
@@ -591,15 +673,16 @@ const DashboardCalendarPage = () => {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => setIsScheduleOpen(true)}
-              aria-label="New"
-              className="flex size-9 items-center justify-center gap-1.5 rounded-md bg-brand text-sm font-medium text-white transition-colors hover:bg-brand/90 cursor-pointer sm:ml-2 sm:w-auto sm:px-3"
-            >
-              <Plus size={16} />
-              <span className="hidden sm:inline">New</span>
-            </button>
+            <AddMenu onPick={(kind) => setDialog({ kind })}>
+              <button
+                type="button"
+                aria-label="New"
+                className="flex size-9 items-center justify-center gap-1.5 rounded-md bg-brand text-sm font-medium text-white transition-colors hover:bg-brand/90 cursor-pointer sm:ml-2 sm:w-auto sm:px-3"
+              >
+                <Plus size={16} />
+                <span className="hidden sm:inline">New</span>
+              </button>
+            </AddMenu>
           </div>
         </div>
 
@@ -621,13 +704,14 @@ const DashboardCalendarPage = () => {
               </div>
             ) : upcomingEvents.length === 0 &&
               missedEvents.length === 0 &&
+              postedEvents.length === 0 &&
               pastMonths.length === 0 ? (
               <div className="flex h-40 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border/50 text-center">
                 <p className="text-sm font-medium text-foreground">
-                  No recording sessions yet
+                  Nothing on the calendar yet
                 </p>
                 <p className="text-xs text-fg-subtle">
-                  Schedule one or start a recording to see it here.
+                  Schedule a session, plan a post or start a recording to see it here.
                 </p>
               </div>
             ) : (
@@ -637,7 +721,7 @@ const DashboardCalendarPage = () => {
                   <ListHeading label="Upcoming" count={upcomingEvents.length} />
                   {upcomingEvents.length === 0 ? (
                     <div className="flex h-20 items-center justify-center rounded-xl border border-dashed border-border/50 text-sm text-fg-subtle">
-                      No upcoming recording sessions
+                      Nothing coming up
                     </div>
                   ) : (
                     <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/50 bg-primary">
@@ -646,12 +730,21 @@ const DashboardCalendarPage = () => {
                   )}
                 </section>
 
-                {/* Scheduled sessions whose time passed without starting */}
+                {/* Sessions never started and posts never posted, past their time */}
                 {missedEvents.length > 0 && (
                   <section className="flex flex-col gap-3">
                     <ListHeading label="Missed" count={missedEvents.length} />
                     <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/50 bg-primary">
                       {missedEvents.map(renderRow)}
+                    </div>
+                  </section>
+                )}
+
+                {postedEvents.length > 0 && (
+                  <section className="flex flex-col gap-3">
+                    <ListHeading label="Posted" count={postedEvents.length} />
+                    <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/50 bg-primary">
+                      {postedEvents.map(renderRow)}
                     </div>
                   </section>
                 )}
@@ -682,9 +775,10 @@ const DashboardCalendarPage = () => {
             )}
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden border-t border-border/70">
-            {/* The grid fills the available height exactly - weeks split the
-                space evenly so nothing scrolls vertically. On narrower viewports
+          <div className="min-h-0 flex-1 overflow-auto border-t border-border/70">
+            {/* The grid fills the available height - weeks split the space
+                evenly, and it scrolls only when busy days need more than that.
+                On narrower viewports
                 the min-width keeps each day box at a usable size and the
                 container scrolls horizontally instead. */}
             <div className="flex h-full min-w-[1050px] flex-col">
@@ -766,7 +860,7 @@ const DashboardCalendarPage = () => {
                         return (
                           <div
                             key={day.toISOString()}
-                            className={`flex min-h-0 flex-col gap-1.5 border-border/70 p-1.5 px-2.5 ${
+                            className={`group/day flex min-h-0 flex-col gap-1.5 border-border/70 p-1.5 px-2.5 ${
                               isLastColumn ? "" : "border-r"
                             } ${isLastRow ? "" : "border-b"} ${
                               !isToday && !inMonth ? "bg-primary/30" : ""
@@ -784,6 +878,20 @@ const DashboardCalendarPage = () => {
                               >
                                 {day.getDate()}
                               </span>
+                              {!isPast && (
+                                <AddMenu
+                                  onPick={(kind) => setDialog({ kind, day })}
+                                >
+                                  <button
+                                    type="button"
+                                    aria-label={`Add to ${day.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`}
+                                    title="Add a session or post"
+                                    className="flex size-7 items-center justify-center rounded-md bg-muted text-fg-muted opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/day:opacity-100 data-[state=open]:opacity-100 cursor-pointer max-md:opacity-100"
+                                  >
+                                    <Plus size={15} />
+                                  </button>
+                                </AddMenu>
+                              )}
                             </div>
                             <div
                               className={`flex flex-1 flex-col gap-1 ${
@@ -817,14 +925,31 @@ const DashboardCalendarPage = () => {
       </div>
 
       <ScheduleModal
-        open={isScheduleOpen}
-        onClose={() => setIsScheduleOpen(false)}
+        open={dialog?.kind === "session"}
+        onClose={() => setDialog(null)}
+        day={dialog?.day}
       />
+      {dialog?.kind === "post" && (
+        <PostModal
+          post={dialog.post}
+          day={dialog.day}
+          onClose={() => setDialog(null)}
+          onDelete={(post) => setPendingDelete(postEvent(post))}
+        />
+      )}
 
       {deleteDialog.rendered && (
         <CallWarningDialog
-          title="Delete this session?"
-          description={`"${deleteDialog.rendered.title}" will be removed from your schedule. This can't be undone.`}
+          title={
+            deleteDialog.rendered.source === "post"
+              ? "Delete this post?"
+              : "Delete this session?"
+          }
+          description={`"${deleteDialog.rendered.title}" will be removed from your ${
+            deleteDialog.rendered.source === "post"
+              ? "calendar. Anything already posted stays online."
+              : "schedule. This can't be undone."
+          }`}
           confirmLabel="Delete"
           onCancel={() => setPendingDelete(null)}
           onConfirm={confirmDelete}

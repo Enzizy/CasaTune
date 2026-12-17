@@ -14,6 +14,7 @@ mod livekit;
 mod mailer;
 mod misc;
 mod outputs;
+mod posts;
 mod realtime;
 mod recordings;
 mod spaces;
@@ -98,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
     };
     realtime.attach(state.clone());
     worker::spawn(state.clone());
+    posts::spawn_reminders(state.clone());
 
     let app = router(state).layer(socket_layer);
     let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -121,6 +123,7 @@ fn router(state: AppState) -> Router {
         .nest("/stream", streams::destination_routes())
         .nest("/recording", recordings::routes())
         .nest("/output", outputs::routes())
+        .nest("/post", posts::routes())
         .nest("/usage", misc::usage_routes())
         .nest("/settings", settings::routes())
         .route("/search", get(spaces::search))

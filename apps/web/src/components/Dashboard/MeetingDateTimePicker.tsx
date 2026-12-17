@@ -4,8 +4,9 @@ import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 interface MeetingDateTimePickerProps {
   // Start of the meeting.
   value: Date;
-  // Meeting length in minutes (drives the end time).
-  durationMinutes: number;
+  // Meeting length in minutes (drives the end time); leave out for a moment
+  // without an end, like a post.
+  durationMinutes?: number;
   onChange: (start: Date, durationMinutes: number) => void;
 }
 
@@ -98,9 +99,11 @@ const Popover = ({
 
 const MeetingDateTimePicker = ({
   value,
-  durationMinutes,
+  durationMinutes: givenDuration,
   onChange,
 }: MeetingDateTimePickerProps) => {
+  const hasEnd = givenDuration !== undefined;
+  const durationMinutes = givenDuration ?? 0;
   const [openPanel, setOpenPanel] = useState<"date" | "start" | "end" | null>(
     null,
   );
@@ -246,7 +249,10 @@ const MeetingDateTimePicker = ({
             </span>
           </button>
           {openPanel === "start" && (
-            <Popover onClose={() => setOpenPanel(null)}>
+            <Popover
+              onClose={() => setOpenPanel(null)}
+              align={hasEnd ? "left" : "right"}
+            >
               <TimeList
                 selected={((startMins % 1440) + 1440) % 1440}
                 onSelect={selectStart}
@@ -255,28 +261,32 @@ const MeetingDateTimePicker = ({
           )}
         </div>
 
-        <span className="text-foreground">–</span>
+        {hasEnd && (
+          <>
+            <span className="text-foreground">–</span>
 
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setOpenPanel((p) => (p === "end" ? null : "end"))}
-            className={`${fieldClass} ${openPanel === "end" ? "border-fg-faint!" : ""}`}
-          >
-            <span className="font-normal tabular-nums">
-              {formatMinutes(endMins)}
-            </span>
-          </button>
-          {openPanel === "end" && (
-            <Popover onClose={() => setOpenPanel(null)} align="right">
-              <TimeList
-                selected={((endMins % 1440) + 1440) % 1440}
-                onSelect={selectEnd}
-                referenceMins={startMins}
-              />
-            </Popover>
-          )}
-        </div>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenPanel((p) => (p === "end" ? null : "end"))}
+                className={`${fieldClass} ${openPanel === "end" ? "border-fg-faint!" : ""}`}
+              >
+                <span className="font-normal tabular-nums">
+                  {formatMinutes(endMins)}
+                </span>
+              </button>
+              {openPanel === "end" && (
+                <Popover onClose={() => setOpenPanel(null)} align="right">
+                  <TimeList
+                    selected={((endMins % 1440) + 1440) % 1440}
+                    onSelect={selectEnd}
+                    referenceMins={startMins}
+                  />
+                </Popover>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
