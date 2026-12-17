@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { CalendarClock, Megaphone } from "lucide-react";
 import {
   DropdownMenu,
@@ -23,9 +23,18 @@ const AddMenu = ({
   children: React.ReactNode;
 }) => {
   const picked = useRef<AddKind | null>(null);
+  const [open, setOpen] = useState(false);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      {/* Open on click, not on press: on the calendar the trigger covers a
+          whole day, and swiping to scroll must not open it. */}
+      <DropdownMenuTrigger
+        asChild
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {children}
+      </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
         sideOffset={6}

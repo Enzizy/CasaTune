@@ -864,7 +864,7 @@ const DashboardCalendarPage = () => {
                               isLastColumn ? "" : "border-r"
                             } ${isLastRow ? "" : "border-b"} ${
                               !isToday && !inMonth ? "bg-primary/30" : ""
-                            }`}
+                            } ${isPast ? "" : "relative transition-colors hover:bg-muted/30"}`}
                           >
                             <div className="flex items-center justify-between px-0.5">
                               <span
@@ -885,8 +885,9 @@ const DashboardCalendarPage = () => {
                                   <button
                                     type="button"
                                     aria-label={`Add to ${day.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`}
-                                    title="Add a session or post"
-                                    className="flex size-7 items-center justify-center rounded-md bg-muted text-fg-muted opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/day:opacity-100 data-[state=open]:opacity-100 cursor-pointer max-md:opacity-100"
+                                    // The ::after stretches the click area over
+                                    // the whole day; events sit above it.
+                                    className="after:absolute after:inset-0 after:content-[''] flex size-7 items-center justify-center rounded-md bg-muted text-fg-muted opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/day:opacity-100 data-[state=open]:opacity-100 cursor-pointer max-md:opacity-100"
                                   >
                                     <Plus size={15} />
                                   </button>
@@ -909,9 +910,16 @@ const DashboardCalendarPage = () => {
                                 />
                               ))}
                               {dayEvents.length > maxEvents && (
-                                <span className="px-1 text-xs text-foreground">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFocusDate(day);
+                                    setView("week");
+                                  }}
+                                  className="relative self-start px-1 text-xs text-foreground hover:underline cursor-pointer"
+                                >
                                   +{dayEvents.length - maxEvents} more
-                                </span>
+                                </button>
                               )}
                             </div>
                           </div>

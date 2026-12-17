@@ -6,13 +6,22 @@ const CLOSE_ANIMATION_MS = 150;
 interface ModalShellProps {
   /** Small line at the top saying what this dialog is for. */
   label: string;
+  /** "side" is a full-height panel on the right, with the label as its title;
+   *  its content lays itself out in a column. */
+  variant?: "center" | "side";
   onClose: () => void;
   /** `close` plays the closing animation, then calls `onClose`. */
   children: (close: () => void) => React.ReactNode;
 }
 
 /** Backdrop and card of the calendar's dialogs; mount it to open. */
-const ModalShell = ({ label, onClose, children }: ModalShellProps) => {
+const ModalShell = ({
+  label,
+  variant = "center",
+  onClose,
+  children,
+}: ModalShellProps) => {
+  const isSide = variant === "side";
   // Closing plays the scale-down first, then tells the parent to unmount.
   const [isClosing, setIsClosing] = useState(false);
   const close = useCallback(() => setIsClosing(true), []);
@@ -51,18 +60,36 @@ const ModalShell = ({ label, onClose, children }: ModalShellProps) => {
       <div
         role="dialog"
         aria-label={label}
-        className="fixed left-1/2 top-1/2 z-[110] w-[min(520px,calc(100%-1.5rem))] -translate-x-1/2 -translate-y-1/2"
+        className={`fixed z-[110] ${
+          isSide
+            ? "inset-y-0 right-0 w-[min(560px,100%)]"
+            : "left-1/2 top-1/2 w-[min(520px,calc(100%-1.5rem))] -translate-x-1/2 -translate-y-1/2"
+        }`}
       >
         <div
-          className={`rounded-2xl border border-border/50 bg-[#f9f9fb] dark:bg-[#0f0f11] duration-150 ${
-            isClosing
-              ? "animate-out fade-out-0 zoom-out-95"
-              : "animate-in fade-in-0 zoom-in-95"
+          className={`border-border/50 bg-[#f9f9fb] dark:bg-[#0f0f11] duration-150 ${
+            isSide
+              ? `flex h-full flex-col border-l ${
+                  isClosing
+                    ? "animate-out slide-out-to-right"
+                    : "animate-in slide-in-from-right"
+                }`
+              : `rounded-2xl border ${
+                  isClosing
+                    ? "animate-out fade-out-0 zoom-out-95"
+                    : "animate-in fade-in-0 zoom-in-95"
+                }`
           }`}
           style={isClosing ? { animationFillMode: "forwards" } : undefined}
         >
-          <div className="flex items-center justify-between gap-3 px-5 pt-4">
-            <span className="text-xs font-medium text-fg-subtle">{label}</span>
+          <div
+            className={`flex shrink-0 items-center justify-between gap-3 px-5 ${isSide ? "py-5 sm:px-7" : "pt-4"}`}
+          >
+            {isSide ? (
+              <h2 className="text-xl font-semibold text-foreground">{label}</h2>
+            ) : (
+              <span className="text-xs font-medium text-fg-subtle">{label}</span>
+            )}
             <button
               type="button"
               onClick={close}
