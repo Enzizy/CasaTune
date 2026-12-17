@@ -67,9 +67,6 @@ interface OutputCardProps {
   selected?: boolean;
 }
 
-const compositeLabel = (output: FinalOutput) =>
-  output.variant === "CLOUD" ? "Cloud mix" : "Mixed recording";
-
 const statusLabel = (status: FinalOutput["status"]) => {
   switch (status) {
     case "READY":
@@ -261,7 +258,7 @@ const OutputCard = ({
   const canDownload = isReady || cloudReady;
 
   const baseTitle = isComposite
-    ? `${compositeLabel(output)} · all participants`
+    ? "Everyone together"
     : output.sourceRecording?.participant?.displayName ||
       output.sourceRecording?.participant?.user?.name ||
       fallbackTitle ||
@@ -312,29 +309,24 @@ const OutputCard = ({
     for (const format of videoFormats) {
       videoItems.push({
         id: `${output.id}:${format}`,
-        name: "Raw video",
-        description:
-          "Full-quality video recorded in the participant's browser.",
+        name: isComposite ? "Video" : "Raw video",
+        description: isComposite
+          ? "Everyone in one video, with all the sound mixed."
+          : "Full-quality video recorded in the participant's browser.",
         kind: "video",
         output,
         format,
       });
     }
   }
-  // Keep the aligned option available on every video track. When no padding is
-  // needed, raw is already aligned with the shared timeline, so it is the
-  // correct fallback; label that case clearly instead of hiding the option.
-  if (isReady && hasVideo) {
-    const hasAlignedVariant =
-      !!alignedOutput && alignedReady && !!alignedOutput.hasVideo;
-    const alignedSource = hasAlignedVariant ? alignedOutput : output;
+  if (alignedOutput && alignedReady && alignedOutput.hasVideo) {
     videoItems.push({
-      id: `${alignedSource.id}:aligned:mp4`,
+      id: `${alignedOutput.id}:aligned:mp4`,
       name: "Aligned video",
       description:
         "Lines up with the session start, padded if they joined late.",
       kind: "video",
-      output: alignedSource,
+      output: alignedOutput,
       format: "mp4",
     });
   }
@@ -348,13 +340,17 @@ const OutputCard = ({
     // share only carries the (lossy) system sound, so a WAV there would imply a
     // lossless source that doesn't exist - offer only the compressed extract.
     for (const format of audioFormats) {
-      if (format === "wav" && isScreenShare) continue;
+      if (format === "wav" && (isScreenShare || (isComposite && hasVideo))) {
+        continue;
+      }
       audioItems.push({
         id: `${output.id}:${format}`,
         name: format === "wav" ? "Raw audio" : "Compressed",
         description:
           format === "wav"
-            ? "Lossless 24-bit WAV from the participant's microphone."
+            ? isComposite
+              ? "Lossless 24-bit WAV of everyone's microphones."
+              : "Lossless 24-bit WAV from the participant's microphone."
             : "Smaller MP3 of this track's audio.",
         kind: "audio",
         output,

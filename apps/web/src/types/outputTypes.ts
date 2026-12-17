@@ -4,6 +4,12 @@ export type FinalOutputVariant = "RAW" | "ALIGNED" | "CLOUD";
 export type OutputStatus = "QUEUED" | "PROCESSING" | "READY" | "FAILED";
 export type DownloadFormat = "webm" | "mp4" | "mp3" | "wav";
 
+/** How everyone is put together in one video. */
+export interface CombinedOptions {
+  showNames: boolean;
+  showCameraOff: boolean;
+}
+
 export interface FinalOutput {
   id: string;
   recordingSessionId: string;
@@ -31,6 +37,11 @@ export interface FinalOutput {
   durationMs?: number | null;
   fileSize?: string | null;
   status: OutputStatus;
+  errorMessage?: string | null;
+  /** 0-100 while a combined video is being made, also when it's being made
+   *  again (the earlier one stays READY meanwhile). */
+  progress?: number | null;
+  options?: CombinedOptions | null;
   createdAt: string;
   recordingSession?: {
     id: string;

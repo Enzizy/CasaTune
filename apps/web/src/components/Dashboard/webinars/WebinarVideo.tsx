@@ -58,7 +58,10 @@ const RecordingList = ({
                 </span>
                 <span className="block truncate text-xs text-fg-subtle">
                   {[
-                    r.person && (r.isScreenShare ? `${r.person}'s screen` : r.person),
+                    r.isCombined
+                      ? "Everyone together"
+                      : r.person &&
+                        (r.isScreenShare ? `${r.person}'s screen` : r.person),
                     formatLength(r.durationMs),
                     new Date(r.createdAt).toLocaleDateString(undefined, {
                       month: "short",
@@ -74,8 +77,8 @@ const RecordingList = ({
         ))}
       </ul>
       <p className="text-xs leading-5 text-fg-subtle">
-        Each recording has one person's camera or screen. To show everyone
-        together, upload an edited video.
+        To show everyone in one video, open the recording in Projects and make
+        the combined video there first.
       </p>
     </>
   );

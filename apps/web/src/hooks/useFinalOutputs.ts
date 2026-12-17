@@ -1,6 +1,12 @@
-import { useQuery, type Query } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type Query,
+} from "@tanstack/react-query";
 import api from "@/lib/axiosInstance";
 import type {
+  CombinedOptions,
   FinalOutput,
   GetOutputsBySpaceResponse,
   DownloadUrlResponse,
@@ -27,6 +33,17 @@ export const useGetOutputsBySpace = (
     staleTime: 30000,
     refetchInterval,
     retry: false,
+  });
+};
+
+/** Ask for everyone of a take in one video (or to make it again). */
+export const useCreateCombined = (spaceId: string) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { recordingSessionId: string } & CombinedOptions) =>
+      api.post("/output/composite", body),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["final-outputs", spaceId] }),
   });
 };
 
@@ -60,9 +77,11 @@ export const useInlineOutputUrl = (
   outputId: string,
   format: DownloadFormat = "webm",
   enabled: boolean = true,
+  /** Changes when the file behind the output does (a combined video made again). */
+  fileKey?: string | null,
 ) => {
   return useQuery({
-    queryKey: ["output-url", outputId, format],
+    queryKey: ["output-url", outputId, format, fileKey ?? null],
     queryFn: async () => {
       const res = await fetchDownloadUrl(outputId, format, "inline");
       return res.url ?? null;

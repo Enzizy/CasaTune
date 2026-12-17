@@ -7,6 +7,7 @@ macro_rules! sqlf {
 }
 
 mod auth;
+mod composite;
 mod config;
 mod crypto;
 mod error;

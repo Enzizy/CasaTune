@@ -49,6 +49,7 @@ import type {
   ParticipantRecording,
   RecordingSession,
 } from "@/types/recordingTypes";
+import CombinedCard from "./CombinedCard";
 import OutputCard from "./OutputCard";
 import RecordingDescription from "./RecordingDescription";
 import ProjectCard from "./ProjectCard";
@@ -136,7 +137,12 @@ type TrackRow = {
 const TrackPlayer = ({ output }: { output: FinalOutput | null }) => {
   const format: DownloadFormat =
     output?.mimeType === "video/mp4" ? "mp4" : "webm";
-  const { data: url } = useInlineOutputUrl(output?.id ?? "", format, !!output);
+  const { data: url } = useInlineOutputUrl(
+    output?.id ?? "",
+    format,
+    !!output,
+    output?.masterKey,
+  );
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-border/50">
       {!output ? (
@@ -525,7 +531,16 @@ const ProcessingTrackCard = ({
   );
 };
 
+/** More than one camera, microphone or screen to put together. */
+const canCombine = (session: RecordingSession | undefined) =>
+  new Set(
+    (session?.participantRecordings ?? [])
+      .filter((rec) => rec.status !== "FAILED")
+      .map((rec) => (rec.isScreenShare ? rec.id : rec.participantId)),
+  ).size > 1;
+
 const SpaceOutputs = ({
+  spaceId,
   outputs,
   sessions,
   canManage,
@@ -535,6 +550,7 @@ const SpaceOutputs = ({
   onDeleteSession,
   onShareSession,
 }: {
+  spaceId: string;
   outputs: FinalOutput[];
   sessions: RecordingSession[];
   canManage: boolean;
@@ -756,18 +772,29 @@ const SpaceOutputs = ({
   const activeTake =
     takes.find((take) => take.id === selectedTakeId) ?? takes[0];
   const groupedRows = groupRowsByParticipant(activeTake.rows);
-  const playableIds = groupedRows
-    .flat()
-    .filter((row) => row.primary.status === "READY" && row.primary.hasVideo)
-    .map((row) => row.primary.id);
+  const combined =
+    outputs.find(
+      (output) =>
+        output.type === "COMPOSITE" &&
+        output.recordingSessionId === activeTake.id,
+    ) ?? null;
+  // Everyone together plays first, once it's there.
+  const playable = [combined, ...groupedRows.flat().map((row) => row.primary)]
+    .filter((output) => output !== null)
+    .filter((output) => output.status === "READY" && output.hasVideo);
+  const playableIds = playable.map((output) => output.id);
   const chosenTrack = selectedTrackByTake[activeTake.id];
   const activeTrackId =
     chosenTrack && playableIds.includes(chosenTrack)
       ? chosenTrack
       : (playableIds[0] ?? null);
   const activeOutput =
-    groupedRows.flat().find((row) => row.primary.id === activeTrackId)
-      ?.primary ?? null;
+    playable.find((output) => output.id === activeTrackId) ?? null;
+  const selectTrack = (outputId: string) =>
+    setSelectedTrackByTake((current) => ({
+      ...current,
+      [activeTake.id]: outputId,
+    }));
 
   return (
     <div
@@ -834,6 +861,23 @@ const SpaceOutputs = ({
           <h3 className="text-sm font-semibold text-foreground">Tracks</h3>
         </div>
         <div className="flex min-w-0 flex-col divide-y divide-border/50 lg:[&>*:last-child]:border-b lg:[&>*:last-child]:border-border/50 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+          {canManage &&
+            !activeTake.processing &&
+            (combined || canCombine(activeTake.session)) && (
+              <CombinedCard
+                key={activeTake.id}
+                spaceId={spaceId}
+                sessionId={activeTake.id}
+                output={combined}
+                hasVideo={activeTake.rows.some((row) => row.primary.hasVideo)}
+                waiting={
+                  activeTake.cooking.length > 0 ||
+                  activeTake.session?.status !== "READY"
+                }
+                selected={!!combined && combined.id === activeTrackId}
+                onSelect={() => combined && selectTrack(combined.id)}
+              />
+            )}
           {groupedRows.flatMap((group, groupIndex) =>
             group.map(({ primary, aligned, cloud }, partIndex) => (
               <OutputCard
@@ -846,12 +890,7 @@ const SpaceOutputs = ({
                 }
                 fallbackTitle={`Participant ${groupIndex + 1}`}
                 selected={primary.id === activeTrackId}
-                onSelect={() =>
-                  setSelectedTrackByTake((current) => ({
-                    ...current,
-                    [activeTake.id]: primary.id,
-                  }))
-                }
+                onSelect={() => selectTrack(primary.id)}
               />
             )),
           )}
@@ -1080,7 +1119,10 @@ export const ProjectDetail = ({ spaceId }: { spaceId: string }) => {
               !outputRecordingIds.has(rec.id),
           ),
       );
-      return hasPending ? 3000 : false;
+      const isCombining = (query.state.data ?? []).some(
+        (output) => typeof output.progress === "number",
+      );
+      return hasPending || isCombining ? 3000 : false;
     },
   );
   const isInitialLoading =
@@ -1217,6 +1259,7 @@ export const ProjectDetail = ({ spaceId }: { spaceId: string }) => {
           )}
         </header>
         <SpaceOutputs
+          spaceId={spaceId}
           outputs={outputs ?? []}
           sessions={sessions}
           canManage={canManage}

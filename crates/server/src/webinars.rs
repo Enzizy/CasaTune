@@ -691,12 +691,15 @@ async fn recordings(State(st): State<AppState>, Auth(user): Auth) -> ApiResult<J
         title: String,
         person: Option<String>,
         is_screen_share: bool,
+        /// Everyone in one video.
+        is_combined: bool,
         duration_ms: Option<i64>,
         created_at: DateTime<Utc>,
     }
     let all = sqlx::query_as::<_, Recording>(
         "SELECT o.id, COALESCE(rs.title, s.title) AS title, p.display_name AS person,
-                COALESCE(r.is_screen_share, FALSE) AS is_screen_share, o.duration_ms, o.created_at
+                COALESCE(r.is_screen_share, FALSE) AS is_screen_share,
+                o.type = 'COMPOSITE' AS is_combined, o.duration_ms, o.created_at
            FROM final_outputs o
            JOIN spaces s ON s.id = o.space_id
            JOIN recording_sessions rs ON rs.id = o.recording_session_id

@@ -7,7 +7,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, Serializer};
@@ -15,9 +15,10 @@ use serde_json::{Value, json};
 
 use crate::{
     auth::Auth,
+    composite,
     error::{ApiError, ApiResult, ok},
     spaces::{ensure_can_manage, load_space},
-    state::AppState,
+    state::{AppState, new_id},
     worker,
 };
 
@@ -25,6 +26,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/space/{space_id}", get(list_for_space))
         .route("/{id}/download", get(download))
+        .route("/composite", post(combine))
 }
 
 fn opt_i64_string<S: Serializer>(v: &Option<i64>, s: S) -> Result<S::Ok, S::Error> {
@@ -64,13 +66,16 @@ struct Output {
     file_size: Option<i64>,
     status: String,
     error_message: Option<String>,
+    /// 0-100 while a combined video is being made (again).
+    progress: Option<i32>,
+    options: Option<Value>,
     created_at: DateTime<Utc>,
 }
 
 const OUTPUT_COLS: &str = "id, recording_session_id, space_id, type, mode, variant, target_participant_id,
     source_recording_id, width, height, fps, has_audio, has_video, video_label, audio_label,
     thumbnail_key, master_key, audio_wav_key, mime_type, duration_ms, file_size, status,
-    error_message, created_at";
+    error_message, progress, options, created_at";
 
 async fn list_for_space(State(st): State<AppState>, Auth(user): Auth, Path(space_id): Path<String>) -> ApiResult<Json<Value>> {
     let space = load_space(&st, &space_id).await?;
@@ -142,6 +147,52 @@ async fn list_for_space(State(st): State<AppState>, Auth(user): Auth, Path(space
         .collect();
     let count = list.len();
     Ok(ok(json!({ "outputs": list, "count": count }), "Outputs retrieved successfully!"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CombineBody {
+    recording_session_id: String,
+    #[serde(flatten)]
+    options: composite::Options,
+}
+
+/// Put everyone of a take in one video (or make it again with other options).
+async fn combine(State(st): State<AppState>, Auth(user): Auth, Json(b): Json<CombineBody>) -> ApiResult<Json<Value>> {
+    let (space_id, status): (Option<String>, String) =
+        sqlx::query_as("SELECT space_id, status FROM recording_sessions WHERE id = $1")
+            .bind(&b.recording_session_id)
+            .fetch_optional(&st.db)
+            .await?
+            .ok_or_else(|| ApiError::NotFound("Recording not found!".into()))?;
+    let space_id = space_id.unwrap_or_default();
+    ensure_can_manage(&st, &load_space(&st, &space_id).await?, &user).await?;
+    if status != "READY" {
+        return Err(ApiError::BadRequest("Wait until everyone's recording has finished processing.".into()));
+    }
+    if !composite::can_combine(&st, &b.recording_session_id).await? {
+        return Err(ApiError::BadRequest("This recording has only one track, so there's nothing to combine.".into()));
+    }
+    // Nothing changes while one is being made.
+    let started: Option<String> = sqlx::query_scalar(
+        "INSERT INTO final_outputs (id, recording_session_id, space_id, type, variant, status, options, progress)
+         VALUES ($1, $2, $3, 'COMPOSITE', 'RAW', 'QUEUED', $4, 0)
+         ON CONFLICT (recording_session_id) WHERE type = 'COMPOSITE' AND variant = 'RAW' DO UPDATE SET
+            options = EXCLUDED.options, progress = 0, error_message = NULL, updated_at = now(),
+            status = CASE WHEN final_outputs.status = 'READY' THEN 'READY' ELSE 'QUEUED' END
+          WHERE final_outputs.progress IS NULL
+         RETURNING id",
+    )
+    .bind(new_id())
+    .bind(&b.recording_session_id)
+    .bind(&space_id)
+    .bind(sqlx::types::Json(b.options))
+    .fetch_optional(&st.db)
+    .await?;
+    if let Some(id) = &started {
+        worker::enqueue_composite(&st, id).await?;
+    }
+    Ok(ok(json!({ "started": started.is_some() }), "Making the combined video"))
 }
 
 #[derive(Deserialize)]

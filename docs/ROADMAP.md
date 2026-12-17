@@ -43,8 +43,8 @@ lights up as soon as its endpoints land.
 - [x] Finalize: stitch chunks with ffmpeg into a CFR H.264/AAC MP4 (audio-only: Opus WebM), raw 24-bit PCM into a WAV linked to the person's video, thumbnails
 - [x] Per-participant downloads: MP4, WAV, MP3 on demand (`outputs.rs`)
 - [x] Maintenance loop: stalled-upload recovery, takes left running after a space ended, chunk cleanup 24 h after a track is finished
-- [ ] Gap filling and cross-participant alignment (the "aligned" variant): pauses and recorder restarts are currently joined back to back
-- [ ] Composite (everyone in one video) download
+- [ ] Separate tracks padded to the same length (the "aligned" variant): a track still starts when its person joined, and recorder restarts are joined back to back
+- [x] Everyone in one video (`composite.rs`): made on request from the recordings page, in sync, with the same grid as the livestream and a shared screen shown large. Options for names and for people with their camera off; audio-only takes give one mixed WAV. Its own job loop waits while a livestream or other jobs run.
 - [ ] Screen recorder sessions and uploaded videos (hidden in the app until built: `apps/web/src/lib/features.ts`)
 - [ ] Share links and comments for recordings (hidden too)
 - [ ] LiveKit webhook: participant connection state, abandoned-take recovery

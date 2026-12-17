@@ -69,6 +69,8 @@ export interface WebinarRecording {
   title: string;
   person: string | null;
   isScreenShare: boolean;
+  /** Everyone in one video. */
+  isCombined: boolean;
   durationMs: number | null;
   createdAt: string;
 }
